@@ -1,0 +1,1746 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Junior 3D Assistant</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<!-- three.js 0.178.0 and @pixiv/three-vrm 3.5.5. On claude.ai they load from jsDelivr;
+     server.js rewrites these URLs to /vendor/ (node_modules) when it serves the page locally. -->
+<script type="importmap">
+{"imports":{
+ "three":"https://cdn.jsdelivr.net/npm/three@0.178.0/build/three.module.js",
+ "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.178.0/examples/jsm/",
+ "@pixiv/three-vrm":"https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.5.5/lib/three-vrm.module.min.js"}}
+</script>
+<style>
+/* IDEA: a film-style AI lab: Junior stands centre stage while holographic panels show her mind at work
+   LAYOUT: full-screen stage; HUD panels left (input, process) and right (output, learning, Claude usage dials);
+   one dock at the bottom (caption, type box, mic); every setting behind a single gear */
+:root{color-scheme:dark;--bg:#04121a;--ink:#e8fbff;--muted:#8fb3bd;--cyan:#5ef0ff;--coral:#ff7a66;--violet:#b48cff;--lime:#9dffb0;
+  --glass:rgba(6,30,40,.58);--glass-hi:rgba(10,44,58,.78);--line:rgba(94,240,255,.22);
+  --ui:"Sora",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:radial-gradient(90% 70% at 50% 42%,#164452 0%,#0a2731 42%,var(--bg) 82%);color:var(--ink);font:15px/1.5 var(--ui);overflow:hidden}
+.app{position:fixed;inset:0}
+.stage{position:absolute;inset:0}
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
+.stage::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(94,240,255,.025) 0 1px,transparent 1px 3px)}
+.loader{position:absolute;inset:0;display:grid;place-items:center;font:500 16px var(--mono);color:var(--muted);pointer-events:none}
+/* top bar */
+.top{position:absolute;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;
+  padding:max(14px,env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 0 max(16px,env(safe-area-inset-left,0px));pointer-events:none}
+.top>*{pointer-events:auto}
+.brand{display:flex;gap:12px;align-items:center}
+.brand h1{margin:0;font:700 26px/1 var(--ui);letter-spacing:.02em}
+.status{font:500 12px/1.4 var(--mono);color:var(--muted);letter-spacing:.04em;margin-top:4px;max-width:46ch}
+.core{flex:none;width:34px;height:34px;border-radius:50%;border:2px solid var(--cyan);box-shadow:0 0 18px var(--cyan),inset 0 0 10px var(--cyan);position:relative}
+.core::after{content:"";position:absolute;inset:7px;border-radius:50%;background:var(--cyan);opacity:.75;animation:pulse 2.4s ease-in-out infinite}
+[data-s=listening] .core{border-color:var(--coral);box-shadow:0 0 22px var(--coral),inset 0 0 10px var(--coral)}[data-s=listening] .core::after{background:var(--coral);animation-duration:.9s}
+[data-s=thinking] .core{border-color:var(--violet);box-shadow:0 0 22px var(--violet),inset 0 0 10px var(--violet)}[data-s=thinking] .core::after{background:var(--violet);animation-duration:.6s}
+[data-s=speaking] .core::after{animation-duration:.45s}
+@keyframes pulse{50%{transform:scale(.55);opacity:.35}}
+.gear{width:48px;height:48px;border-radius:14px;border:1px solid var(--line);background:var(--glass);color:var(--ink);display:grid;place-items:center;cursor:pointer;backdrop-filter:blur(8px)}
+.gear svg{width:24px;height:24px;transition:transform .4s}.gear[aria-expanded=true] svg{transform:rotate(90deg)}
+/* HUD panels */
+.hud{position:absolute;top:118px;bottom:190px;width:min(300px,24vw);display:flex;flex-direction:column;gap:12px;pointer-events:none}
+.hud.left{left:max(16px,env(safe-area-inset-left,0px))}.hud.right{right:max(16px,env(safe-area-inset-right,0px))}
+.panel{pointer-events:auto;position:relative;background:var(--glass);border:1px solid var(--line);border-radius:4px;backdrop-filter:blur(10px);
+  display:flex;flex-direction:column;min-height:0;max-height:100%;opacity:.55;transition:opacity .35s,border-color .35s,box-shadow .35s,transform .35s}
+.panel.grow{flex:1 1 auto}
+.panel::before,.panel::after{content:"";position:absolute;width:12px;height:12px;border:2px solid var(--cyan);pointer-events:none}
+.panel::before{top:-2px;left:-2px;border-right:0;border-bottom:0}.panel::after{bottom:-2px;right:-2px;border-left:0;border-top:0}
+.panel.live{opacity:1;border-color:rgba(94,240,255,.6);box-shadow:0 0 28px rgba(94,240,255,.18);background:var(--glass-hi)}
+.panel.done{opacity:.85}
+.panel h3{margin:0;display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);font:600 11px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--cyan)}
+.panel h3 .n{color:var(--muted)}
+.panel h3 .tag{margin-left:auto;font:500 10px var(--mono);letter-spacing:.08em;color:var(--muted);text-transform:none}
+.panel.live h3 .tag{color:var(--lime)}
+.panel.live h3::after{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:linear-gradient(90deg,transparent,var(--cyan),transparent);animation:scan 1.6s linear infinite}
+@keyframes scan{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+.panel .body{padding:10px 12px;overflow-y:auto;font-size:14px;line-height:1.5;overflow-wrap:anywhere;min-height:0}
+.body .dim{color:var(--muted);font-size:13px}
+.steps{margin:0;padding:0;list-style:none;display:grid;gap:6px;font:13px/1.45 var(--mono)}
+.steps li{display:grid;grid-template-columns:16px 1fr;gap:6px;animation:in .35s ease-out both}
+.steps li::before{content:"▸";color:var(--violet)}
+.refs{margin-top:8px;display:flex;flex-wrap:wrap;gap:6px}
+.chip{font:12px/1.3 var(--mono);padding:4px 8px;border:1px solid rgba(180,140,255,.45);border-radius:3px;color:#d9c8ff;background:rgba(180,140,255,.08);animation:in .35s ease-out both}
+.learn-head{font:600 12px var(--mono);color:var(--lime);margin-bottom:6px}
+.learn-item{font-size:13px;padding:5px 0;border-top:1px dashed rgba(94,240,255,.15);animation:in .35s ease-out both}
+.learn-item small{display:block;font:11px var(--mono);color:var(--muted)}
+.learn-item.new{color:var(--lime)}
+.fix-was{color:#ffb3a8;text-decoration:line-through;text-decoration-color:rgba(255,122,102,.7)}
+.fix-now{color:var(--lime);margin-top:4px}
+.fix-tip{color:var(--muted);font-size:13px;margin-top:6px}
+.show{margin:8px 0 0;padding:10px 12px;border-radius:3px;background:rgba(0,0,0,.35);border:1px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 var(--mono);color:var(--ink)}
+@keyframes in{from{opacity:0;transform:translateY(6px)}}
+/* dock */
+.dock{position:absolute;left:50%;transform:translateX(-50%);bottom:max(14px,env(safe-area-inset-bottom,0px));width:min(640px,calc(100% - 32px));display:grid;gap:8px;justify-items:center}
+.caption{min-height:1.5em;max-width:100%;text-align:center;font-size:17px;text-shadow:0 2px 12px #000}
+.mood{font:500 11px var(--mono);color:var(--muted);letter-spacing:.06em}
+.bar{width:100%;display:flex;align-items:center;gap:8px;padding:6px;border:1px solid var(--line);border-radius:40px;background:var(--glass-hi);backdrop-filter:blur(10px)}
+.bar input{flex:1;min-height:44px;border:0;background:transparent;color:var(--ink);font:16px var(--ui);padding:0 14px;outline:none}
+.mic{flex:none;width:56px;height:56px;border-radius:50%;border:2px solid var(--cyan);background:rgba(6,20,25,.7);color:var(--ink);cursor:pointer;display:grid;place-items:center;box-shadow:0 0 24px rgba(94,240,255,.35)}
+.mic svg{width:24px;height:24px}
+[data-s=listening] .mic{border-color:var(--coral);box-shadow:0 0 34px rgba(255,122,102,.7);animation:pulse2 1.2s ease-in-out infinite}
+[data-s=thinking] .mic{border-color:var(--violet)}
+@keyframes pulse2{50%{box-shadow:0 0 12px rgba(255,122,102,.4)}}
+.photo{flex:none;width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:transparent;color:var(--cyan);cursor:pointer;display:grid;place-items:center}
+.photo svg{width:22px;height:22px}
+.pics{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.pic{position:relative;width:64px;height:64px;border-radius:8px;overflow:hidden;border:1px solid var(--cyan)}
+.pic img{width:100%;height:100%;object-fit:cover;display:block}
+.pic button{position:absolute;top:2px;right:2px;width:22px;height:22px;border-radius:50%;border:0;background:rgba(0,0,0,.7);color:#fff;cursor:pointer;font:600 12px/1 var(--ui)}
+.send{flex:none;min-height:44px;padding:0 16px;border-radius:30px;border:1px solid var(--line);background:transparent;color:var(--cyan);font:600 14px var(--ui);cursor:pointer}
+.hint{font-size:12px;color:var(--muted);text-align:center}
+.btn{min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--glass);color:var(--ink);font:500 14px var(--ui);cursor:pointer}
+.btn[aria-pressed=true]{border-color:var(--cyan);color:var(--cyan)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--cyan);outline-offset:2px}
+/* mobile: one panel at a time, picked from tabs */
+.tabs{display:none}
+@media(max-width:900px){
+  .hud{position:absolute;left:max(12px,env(safe-area-inset-left,0px))!important;right:max(12px,env(safe-area-inset-right,0px))!important;width:auto;top:auto;bottom:208px;max-height:30vh}
+  .hud .panel{display:none}.hud .panel.pick{display:flex;opacity:1}
+  .tabs{display:flex;position:absolute;left:12px;right:12px;bottom:170px;gap:6px;overflow-x:auto;justify-content:center}
+  .tabs button{flex:none;min-height:32px;padding:0 10px;border-radius:3px;border:1px solid var(--line);background:var(--glass);color:var(--muted);font:600 10px var(--mono);letter-spacing:.12em;text-transform:uppercase}
+  .tabs button[aria-selected=true]{color:var(--cyan);border-color:var(--cyan)}
+  .tabs button.live{color:var(--lime)}
+}
+/* settings drawer */
+.drawer{position:absolute;top:0;right:0;bottom:0;width:min(380px,100%);background:rgba(3,14,20,.94);border-left:1px solid var(--line);backdrop-filter:blur(14px);
+  display:flex;flex-direction:column;z-index:5;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);animation:slide .25s ease-out}
+@keyframes slide{from{transform:translateX(30px);opacity:0}}
+.drawer header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--line)}
+.drawer h2{margin:0;font:600 16px var(--ui)}
+.drawer .scroll{overflow-y:auto;padding:6px 18px 18px;display:grid;gap:18px}
+.drawer h4{margin:12px 0 8px;font:600 11px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--cyan)}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.grid2 label{font-size:12px;color:var(--muted);display:grid;gap:4px}
+.grid2 select{min-height:44px;border-radius:10px;border:1px solid var(--line);background:#06202a;color:var(--ink);font:14px var(--ui);padding:0 8px}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+.diag{display:grid;gap:6px;font:12px/1.4 var(--mono)}
+.diag div{display:flex;justify-content:space-between;gap:10px;padding:6px 8px;border:1px solid var(--line);border-radius:3px}
+.diag b{font-weight:600}.ok{color:var(--lime)}.warn{color:#ffd27a}.bad{color:var(--coral)}
+.mem{display:grid;gap:4px;font-size:13px;max-height:220px;overflow-y:auto}
+.mem div{padding:6px 0;border-top:1px dashed rgba(94,240,255,.15)}.mem small{color:var(--muted);font:11px var(--mono)}
+.log{display:grid;gap:8px;max-height:40vh;overflow-y:auto}
+.m{padding:8px 12px;border-radius:10px;font-size:14px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.m.user{background:rgba(255,122,102,.12);border:1px solid rgba(255,122,102,.28)}
+.m.assistant{background:rgba(94,240,255,.07);border:1px solid var(--line)}
+.m small{display:block;font:11px var(--mono);color:var(--muted);margin-bottom:2px}
+.m pre{margin:6px 0 2px;padding:8px 10px;border-radius:6px;background:rgba(0,0,0,.35);white-space:pre-wrap;font:12px/1.5 var(--mono)}
+.empty{color:var(--muted);font-size:13px}
+.credit{font-size:12px;color:var(--muted)}
+/* ---- v14 refresh: soft glass, colour follows the case ---- */
+.app{--accent:#ff9e7a;--accent2:#ffcf6e}
+body{background:#0a1018}
+.stage::after{display:none}
+.aura{position:absolute;inset:0;overflow:hidden;pointer-events:none;opacity:0;transition:opacity 1.4s ease}
+.app.busy .aura{opacity:1;transition-duration:.6s}
+.aura b{position:absolute;width:60vmax;height:60vmax;border-radius:50%;filter:blur(90px);opacity:.33;transition:background-color 1.2s ease;animation:drift 26s ease-in-out infinite alternate}
+.aura b:nth-child(1){background:var(--accent);left:-18vmax;top:-22vmax}
+.aura b:nth-child(2){background:var(--accent2);right:-22vmax;bottom:-26vmax;animation-duration:32s;animation-delay:-8s}
+.aura b:nth-child(3){background:#1b2b6b;left:30%;top:35%;width:40vmax;height:40vmax;opacity:.4;animation-duration:40s}
+@keyframes drift{to{transform:translate(6vmax,4vmax) scale(1.12)}}
+.core{border-color:var(--accent);box-shadow:0 0 18px var(--accent),inset 0 0 10px var(--accent);transition:border-color .8s,box-shadow .8s}
+.core::after{background:var(--accent)}
+.modechip{display:inline-flex;align-items:center;gap:6px;margin-top:6px;padding:3px 10px 3px 8px;border-radius:999px;font:600 11px var(--ui);letter-spacing:.04em;color:var(--ink);
+  background:color-mix(in srgb,var(--accent) 18%,transparent);border:1px solid color-mix(in srgb,var(--accent) 45%,transparent);transition:background .8s,border-color .8s}
+.modechip i{width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)}
+.gear{border-radius:16px;border-color:rgba(255,255,255,.1);background:rgba(255,255,255,.06)}
+.panel{border-radius:18px;border:1px solid rgba(255,255,255,.09);background:linear-gradient(160deg,rgba(255,255,255,.075),rgba(255,255,255,.02));
+  box-shadow:0 12px 40px rgba(0,0,0,.35);backdrop-filter:blur(18px) saturate(140%);opacity:.7;overflow:hidden}
+.panel::before,.panel::after{display:none}
+.panel.live{opacity:1;border-color:color-mix(in srgb,var(--accent) 55%,transparent);box-shadow:0 12px 44px rgba(0,0,0,.4),0 0 0 1px color-mix(in srgb,var(--accent) 25%,transparent),0 0 40px color-mix(in srgb,var(--accent) 22%,transparent);background:linear-gradient(160deg,rgba(255,255,255,.1),rgba(255,255,255,.03))}
+.panel h3{font:600 12px/1 var(--ui);letter-spacing:.03em;text-transform:none;color:var(--ink);border-bottom:1px solid rgba(255,255,255,.07);padding:11px 14px}
+.panel h3 .n{width:20px;height:20px;border-radius:7px;display:grid;place-items:center;font:600 10px var(--mono);color:#0a0f16;background:var(--accent);transition:background .8s}
+.panel.live h3::after{height:2px;background:linear-gradient(90deg,transparent,var(--accent),var(--accent2),transparent)}
+.panel.live h3 .tag{color:var(--accent)}
+.steps li::before{color:var(--accent)}
+.chip{border-color:color-mix(in srgb,var(--accent2) 50%,transparent);background:color-mix(in srgb,var(--accent2) 12%,transparent);color:var(--ink);border-radius:999px}
+.bar{background:rgba(10,16,26,.72);border-color:rgba(255,255,255,.1)}
+.mic{border-color:var(--accent);box-shadow:0 0 24px color-mix(in srgb,var(--accent) 45%,transparent);background:linear-gradient(145deg,rgba(255,255,255,.1),rgba(0,0,0,.3))}
+.send,.photo{color:var(--accent)}
+.caption{font-weight:500}
+.hud{transition:width .5s cubic-bezier(.2,.8,.2,1)}
+@media(min-width:901px){
+  .app.presenting .hud.right{width:min(540px,42vw)}
+  .app.presenting .hud.left{width:min(250px,20vw)}
+}
+/* the board */
+#hShow{display:grid;gap:12px;margin-top:10px}
+.blk{border-radius:14px;background:rgba(5,10,18,.55);border:1px solid rgba(255,255,255,.08);padding:12px 14px;animation:pop .5s cubic-bezier(.2,.9,.25,1.2) both}
+@keyframes pop{from{opacity:0;transform:translateY(10px) scale(.97)}}
+.blk header{display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+.blk .kind{font:600 10px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:#0a0f16;background:var(--accent);padding:3px 7px;border-radius:6px}
+.blk .ttl{font:600 14px var(--ui)}
+.blk .copy{margin-left:auto;min-height:30px;padding:0 10px;border-radius:8px;border:1px solid rgba(255,255,255,.14);background:transparent;color:var(--ink);font:500 12px var(--ui);cursor:pointer}
+.bars{display:grid;gap:9px}
+.brow{display:grid;grid-template-columns:minmax(70px,32%) 1fr minmax(9ch,auto);align-items:center;gap:10px;font-size:13px}
+.brow .lab{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+.brow .track{height:12px;border-radius:999px;background:rgba(255,255,255,.06);overflow:hidden}
+.brow .fill{display:block;height:100%;width:var(--w);border-radius:999px;background:linear-gradient(90deg,var(--accent2),var(--accent));animation:grow .9s cubic-bezier(.2,.8,.2,1) both}
+.brow.best .lab{color:var(--ink);font-weight:600}.brow.best .fill{box-shadow:0 0 14px var(--accent)}
+.brow .val{text-align:right;font:600 12px var(--mono);font-variant-numeric:tabular-nums}
+@keyframes grow{from{width:0}}
+.tbl{overflow-x:auto;border-radius:10px;border:1px solid rgba(255,255,255,.08)}
+.tbl table{border-collapse:collapse;width:100%;font-size:13px}
+.tbl th{text-align:left;font:600 11px var(--ui);letter-spacing:.04em;color:var(--accent);background:rgba(255,255,255,.04);padding:8px 10px;white-space:nowrap}
+.tbl td{padding:8px 10px;border-top:1px solid rgba(255,255,255,.06)}
+.tbl td.n{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
+.tbl tbody tr{animation:in .4s ease-out both}
+.stepcards{list-style:none;margin:0;padding:0;display:grid;gap:8px;counter-reset:s}
+.stepcards li{display:grid;grid-template-columns:28px 1fr;gap:10px;align-items:start;padding:9px 10px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.06);animation:slidein .5s cubic-bezier(.2,.8,.2,1) both;font-size:14px}
+.stepcards .no{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font:700 13px var(--ui);color:#0a0f16;background:linear-gradient(135deg,var(--accent),var(--accent2))}
+@keyframes slidein{from{opacity:0;transform:translateX(16px)}}
+.paper{background:#fbf6ea;color:#1d2330;border-radius:8px;padding:16px 18px;font:14px/1.6 var(--ui);white-space:pre-wrap;box-shadow:0 10px 30px rgba(0,0,0,.35);overflow-wrap:anywhere}
+.codeblk{margin:0;padding:12px 14px;border-radius:10px;background:#0b0f1a;border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);font:13px/1.55 var(--mono);color:#e6e9ff;white-space:pre-wrap;overflow-wrap:anywhere}
+/* eyes & internet */
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.webchip{display:inline-flex;align-items:center;margin-top:6px;padding:3px 10px;border-radius:999px;font:600 11px var(--ui);color:#9dffb0;background:rgba(157,255,176,.12);border:1px solid rgba(157,255,176,.4)}
+.note{margin:8px 0 0;font-size:12px;line-height:1.5;color:var(--muted)}
+.campip{position:absolute;top:calc(max(14px,env(safe-area-inset-top,0px)) + 60px);right:max(16px,env(safe-area-inset-right,0px));z-index:4;width:132px;display:grid;gap:6px;justify-items:end}
+.app.presenting .campip,.app:not(.presenting) .campip{}
+.campip video{width:132px;height:99px;object-fit:cover;border-radius:14px;border:2px solid var(--accent);transform:scaleX(-1);background:#000;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.campip button{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:0 10px;border-radius:999px;border:1px solid rgba(255,111,94,.5);background:rgba(10,14,20,.8);color:var(--ink);font:500 11px var(--ui);cursor:pointer;max-width:200px}
+.campip button i{width:8px;height:8px;border-radius:50%;background:#ff4d4d;box-shadow:0 0 8px #ff4d4d;animation:pulse 1.6s ease-in-out infinite;flex:none}
+@media(min-width:901px){.campip{right:calc(max(16px,env(safe-area-inset-right,0px)) + 64px);top:max(14px,env(safe-area-inset-top,0px))}}
+/* maximise */
+.maxb{display:inline-flex;align-items:center;gap:5px;min-height:28px;padding:0 9px;border-radius:8px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.04);color:var(--ink);font:500 11px var(--ui);cursor:pointer;letter-spacing:0;text-transform:none}
+.maxb svg{width:14px;height:14px}.maxb:hover{border-color:var(--accent);color:var(--accent)}
+.panel h3 .maxb{margin-left:8px;min-height:24px;padding:0 6px}.panel h3 .maxb span{display:none}
+.blk .tools{margin-left:auto;display:flex;gap:6px}.blk .tools .copy{margin-left:0}
+.maxlayer{position:fixed;inset:0;z-index:8;background:rgba(6,9,15,.86);backdrop-filter:blur(8px);display:flex;
+  padding:max(16px,env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) max(16px,env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));animation:fadein .25s ease-out}
+@keyframes fadein{from{opacity:0}}
+.maxed{flex:1;width:100%;max-height:none!important;height:auto;overflow:auto;opacity:1!important;display:flex!important;flex-direction:column;animation:zoomin .3s cubic-bezier(.2,.8,.2,1)}
+@keyframes zoomin{from{transform:scale(.94);opacity:.4}}
+.panel.maxed .body{flex:1;font-size:16px}
+.panel.maxed .panel h3 .maxb span,.panel.maxed h3 .maxb span{display:inline}
+.blk.maxed{padding:20px 24px;background:#0c131d;font-size:16px}
+.blk.maxed .ttl{font-size:20px}
+.blk.maxed .brow{font-size:16px;gap:16px}.blk.maxed .brow .track{height:20px}.blk.maxed .brow .val{text-align:right;font-size:15px}
+.blk.maxed .tbl table{font-size:16px}.blk.maxed .tbl td,.blk.maxed .tbl th{padding:12px 16px}
+.blk.maxed .stepcards li{font-size:17px;padding:14px 16px}
+.blk.maxed .paper{font-size:17px;max-width:900px;width:100%;margin:0 auto;padding:32px 40px}
+.blk.maxed .codeblk{font-size:16px}
+/* v18: output only. Learning and Coach fold to one line, her words fold behind a tap */
+.panel.fold>.body{display:none}
+.panel.fold{flex:0 0 auto!important;opacity:.85}
+.panel.foldable h3{cursor:pointer;user-select:none}
+.panel.foldable h3 .chev{width:14px;height:14px;flex:none;transition:transform .25s;opacity:.7}
+.panel.foldable:not(.fold) h3 .chev{transform:rotate(90deg)}
+.panel.fold.live{box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 45%,transparent),0 0 24px color-mix(in srgb,var(--accent) 25%,transparent)}
+.panel h3 .sym{font-size:15px;line-height:1}
+.words{margin-top:2px}
+.words>summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:0 10px;border-radius:999px;border:1px solid rgba(255,255,255,.12);font:500 12px var(--ui);color:var(--muted)}
+.words>summary::-webkit-details-marker{display:none}
+.words[open]>summary{color:var(--ink);border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
+.words #hOut{margin-top:8px;font-size:14px;line-height:1.55}
+.boardhint{display:grid;place-items:center;gap:6px;padding:14px 6px;text-align:center;color:var(--muted);font-size:13px}
+.boardhint .ico{font-size:26px;letter-spacing:6px}
+/* flowchart */
+.flow{display:flex;flex-direction:column;align-items:stretch;gap:0}
+.fnode{display:grid;grid-template-columns:42px 1fr;align-items:center;gap:10px;padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.05);border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);animation:slidein .5s cubic-bezier(.2,.8,.2,1) both}
+.fnode .fi{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font-size:22px;background:color-mix(in srgb,var(--accent) 16%,transparent)}
+.fnode .ft{font-size:14px;line-height:1.35}
+.fnode.q{border-style:dashed;background:color-mix(in srgb,var(--accent2) 10%,transparent)}
+.fnode.end{background:color-mix(in srgb,var(--accent) 18%,transparent)}
+.farrow{display:grid;place-items:center;height:22px;color:var(--accent);font-size:16px;line-height:1;animation:in .4s ease-out both}
+.blk.maxed .fnode{grid-template-columns:56px 1fr;padding:14px 18px}.blk.maxed .fnode .fi{width:56px;height:56px;font-size:30px}.blk.maxed .fnode .ft{font-size:18px}
+@media(max-width:900px){.panel.fold>.body{display:block}.panel.foldable h3 .chev{display:none}}
+/* v19: on phones the open panel sits over her body; make it solid enough to read */
+@media(max-width:900px){.hud .panel.pick{background:rgba(10,16,26,.9);backdrop-filter:blur(14px)}}
+/* v21: Claude usage dials (outer weekly, inner session) */
+.usebody{display:grid;grid-template-columns:112px 1fr;gap:12px;align-items:center}
+.dial{position:relative;width:112px;height:112px;padding:0;border:0;background:none;cursor:pointer;color:var(--ink)}
+.dial svg{width:100%;height:100%;transform:rotate(-90deg)}
+.dial .trk{fill:none;stroke:rgba(255,255,255,.08);stroke-width:10}
+.dial .arc{fill:none;stroke-width:10;stroke-linecap:round;transition:stroke-dashoffset .9s cubic-bezier(.2,.8,.2,1),stroke .4s}
+.dial .wk{stroke:var(--cyan)}.dial .ss{stroke:var(--violet)}
+.dial .arc.hi{stroke:#ffb347}.dial .arc.full{stroke:var(--coral)}
+.dial .arc.stale{opacity:.35}
+.dial .dc{position:absolute;inset:0;display:grid;place-content:center;text-align:center;line-height:1.05}
+.dial .dc b{font:700 20px var(--mono);font-variant-numeric:tabular-nums}.dial .dc small{font-size:10px;color:var(--muted)}
+.ulegend{display:grid;gap:4px;font-size:12px}
+.ulegend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}.ulegend .kw{background:var(--cyan)}.ulegend .ks{background:var(--violet)}
+.ulegend b{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.usrc,.utok{font-size:11px;color:var(--muted)}
+.uform{grid-column:1/-1;display:grid;gap:8px;font-size:12px}
+.uform label{display:grid;gap:4px}.uform input{min-height:34px;border-radius:8px;border:1px solid rgba(255,255,255,.18);background:rgba(0,0,0,.3);color:var(--ink);padding:0 10px;font:14px var(--mono)}
+.uform a.btn{text-decoration:none;display:inline-flex;align-items:center}
+.tipbox{margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid rgba(255,255,255,.08)}
+.tipbox::before{content:"English tip";display:block;font:600 10px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-bottom:4px}
+/* v22: usage is a small button beside the gear; tap it to open or close the dials */
+.topbtns{display:flex;gap:8px;align-items:flex-start}
+.gear.mini{position:relative;padding:0}
+.gear.mini svg{width:40px;height:40px;transform:rotate(-90deg)}#toChat svg{width:22px;height:22px;transform:none}
+.gear.mini .trk{fill:none;stroke:rgba(255,255,255,.1);stroke-width:5}.gear.mini .arc{fill:none;stroke-width:5;stroke-linecap:round;transition:stroke-dashoffset .9s}
+.gear.mini .wk{stroke:var(--cyan)}.gear.mini .ss{stroke:var(--violet)}.gear.mini .arc.hi{stroke:#ffb347}.gear.mini .arc.full{stroke:var(--coral)}.gear.mini .arc.stale{opacity:.35}
+.gear.mini b{position:absolute;inset:0;display:grid;place-items:center;font:700 9px var(--mono);letter-spacing:0}
+.usepop{position:absolute;z-index:6;top:calc(max(14px,env(safe-area-inset-top,0px)) + 58px);right:max(16px,env(safe-area-inset-right,0px));width:min(340px,calc(100vw - 32px));opacity:1;
+  background:rgba(10,18,28,.55)!important;backdrop-filter:blur(16px) saturate(140%);animation:pop .3s cubic-bezier(.2,.9,.25,1.2)}
+/* v22: glass windows. The Board stays see-through so she shows behind it; text sits on its own soft cards */
+#pOut{background:linear-gradient(160deg,rgba(255,255,255,.06),rgba(255,255,255,.015))}
+.blk{background:rgba(5,10,18,.42);backdrop-filter:blur(6px)}
+/* v22: a minimised panel opens again with a tap on its header */
+.app.focus .hud.left .panel.peek>.body{display:block}
+.app.focus .hud.left .panel h3{cursor:pointer}
+/* v21: focus. While she works on an answer, everything else shrinks and the Board fills the screen */
+.app.focus .hud.left .panel{flex:0 0 auto!important;opacity:.55}
+.app.focus .hud.left .panel>.body{display:none}
+.app.focus #pLearn,.app.focus #pUse,.app.focus #camPip,.app.focus .hint,.app.focus .tabs{display:none!important}
+.app.focus .top .status,.app.focus .chips,.app.focus .mood{display:none}
+.app.focus #pOut{opacity:1;background:rgba(10,18,28,.22);backdrop-filter:blur(3px)}
+@media(min-width:901px){#pLearn:not(.fold){flex:0 1 auto;max-height:40%}}
+.app.focus #pOut .body{font-size:16px}
+@media(min-width:901px){
+  .app.focus .hud.left{width:min(190px,15vw)}
+  .app.focus .hud.right{width:min(1100px,calc(100vw - min(190px,15vw) - 260px));bottom:150px;top:96px}
+  .app.focus #pOut .blk{font-size:15px}
+}
+@media(max-width:900px){
+  .usepop{top:calc(max(14px,env(safe-area-inset-top,0px)) + 104px)}
+  .app.focus .hud.left{display:none}
+  .app.focus .hud.right{top:96px;max-height:none}
+  .app.focus .hud.right .panel.pick{max-height:none}
+}
+/* v24: skills, artifacts, pages Junior builds, chats brought in */
+.skchip{display:inline-flex;align-items:center;margin-top:6px;padding:3px 10px;border-radius:999px;font:600 11px var(--ui);color:#ffd36e;background:rgba(255,211,110,.12);border:1px solid rgba(255,211,110,.4)}
+.sklist{display:grid;gap:6px;max-height:260px;overflow-y:auto}
+.skrow{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:start;padding:8px 10px;border:1px solid rgba(255,255,255,.08);border-radius:10px;font-size:13px}
+.skrow input[type=checkbox]{width:18px;height:18px;margin:2px 0 0;accent-color:var(--accent)}
+.skrow b{font-weight:600;display:block}.skrow small{display:block;color:var(--muted);font-size:12px;line-height:1.4}
+.fit{font:600 10px var(--mono);padding:2px 6px;border-radius:6px;white-space:nowrap}.fit.ready{color:#9dffb0;border:1px solid rgba(157,255,176,.4)}.fit.part{color:#ffd27a;border:1px solid rgba(255,210,122,.4)}
+.shrow{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:7px 10px;border:1px solid rgba(255,255,255,.08);border-radius:10px;font-size:13px}
+.shrow a{color:var(--accent);text-decoration:none;font-weight:600;white-space:nowrap}.shrow small{color:var(--muted);font:11px var(--mono)}
+.shform,.bringbox{display:grid;gap:8px;margin-top:8px}
+.shform input,.bringbox textarea{min-height:40px;border-radius:8px;border:1px solid rgba(255,255,255,.18);background:rgba(0,0,0,.3);color:var(--ink);padding:8px 10px;font:14px var(--ui);width:100%}
+.bringbox textarea{min-height:120px;resize:vertical}
+details.bring>summary{cursor:pointer;color:var(--accent);font-size:13px;min-height:32px;display:flex;align-items:center}
+.appframe{display:block;width:100%;height:340px;border:0;border-radius:10px;background:#fff}
+.blk.maxed .appframe{flex:1;height:auto;min-height:70vh}
+.blk .tools a.copy{display:inline-flex;align-items:center;text-decoration:none}
+.artcard{display:flex;align-items:center;gap:12px;padding:6px 2px}
+.artcard .ai{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font-size:22px;background:color-mix(in srgb,var(--accent) 16%,transparent)}
+.artcard .at{flex:1;font-size:14px}.artcard .at small{display:block;color:var(--muted);font:11px var(--mono)}
+.artcard a{min-height:40px;padding:0 14px;border-radius:10px;display:inline-flex;align-items:center;background:var(--accent);color:#0a0f16;font:600 13px var(--ui);text-decoration:none}
+/* v27: Calm scenery also hides the drifting colour glow behind her */
+.app.calm .aura{display:none}
+/* v28: his claude.ai connectors and the Allow card for anything that changes his data */
+.cnchip{display:inline-flex;align-items:center;margin:6px 0 0 6px;padding:3px 10px;border-radius:999px;font:600 11px var(--ui);color:#9dd8ff;background:rgba(120,200,255,.12);border:1px solid rgba(120,200,255,.4)}
+.cnst{font:600 10px var(--mono);padding:2px 6px;border-radius:6px;white-space:nowrap;color:var(--muted);border:1px solid rgba(255,255,255,.15)}
+.cnst.on{color:#9dffb0;border-color:rgba(157,255,176,.4)}.cnst.bad{color:#ffb39a;border-color:rgba(255,160,130,.45)}.cnst.wait{color:#ffd27a;border-color:rgba(255,210,122,.4)}
+#askBox{margin-bottom:10px}
+.askcard{border:1px solid color-mix(in srgb,var(--accent) 60%,transparent);border-radius:12px;padding:12px;background:rgba(10,16,24,.82);display:grid;gap:8px;animation:in .3s ease-out both}
+.askcard b{font-size:14px}.askcard pre{margin:0;white-space:pre-wrap;word-break:break-word;font:12px/1.45 var(--mono);color:var(--ink);max-height:220px;overflow:auto;background:rgba(0,0,0,.3);border-radius:8px;padding:8px}
+.askcard .row{display:flex;gap:8px}.askcard .ok{background:var(--accent);color:#0a0f16;border-color:transparent;font-weight:700}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+<div class="app" id="app" data-s="idle" data-mode="chat">
+  <div class="aura" aria-hidden="true"><b></b><b></b><b></b></div>
+  <section class="stage" id="stage">
+    <canvas id="gl" aria-label="Junior, a full-body 3D assistant you can rotate 360 degrees"></canvas>
+    <div class="loader" id="loader">Loading Junior… 0%</div>
+  </section>
+
+  <div class="top">
+    <div class="brand"><span class="core" aria-hidden="true"></span><div><h1>Junior</h1><div class="status" id="stxt" aria-live="polite">Waking up…</div><div class="chips"><div class="modechip"><i></i><span id="modeName">Chat</span></div><div class="webchip" id="webChip" hidden>Internet on</div><div class="skchip" id="skChip" hidden></div><div class="cnchip" id="cnChip" hidden></div></div><div class="mood" id="mood"></div></div></div>
+    <div class="topbtns"><button class="gear mini" id="useBtn" type="button" aria-label="Claude usage" aria-expanded="false" aria-controls="pUse" title="Claude usage: outer ring weekly, inner ring this session">
+      <svg viewBox="0 0 48 48" aria-hidden="true"><circle class="trk" cx="24" cy="24" r="19"/><circle class="arc wk" id="mW" cx="24" cy="24" r="19"/><circle class="trk" cx="24" cy="24" r="12"/><circle class="arc ss" id="mS" cx="24" cy="24" r="12"/></svg><b id="mTxt">–</b></button>
+    <button class="gear mini" id="toChat" type="button" aria-label="Continue this conversation in a Claude chat" title="Send this conversation to a Claude chat, so you can track it there">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/><path d="M12 8.5h4.5M16.5 8.5V13M16.5 8.5 11 14"/></svg></button>
+    <button class="gear" id="gear" type="button" aria-label="Settings" aria-expanded="false" aria-controls="drawer">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button></div>
+  </div>
+
+  <div class="hud left">
+    <section class="panel" id="pIn"><h3><span class="n">01</span>Input<span class="tag" id="tIn">waiting</span></h3><div class="body" id="hIn"><span class="dim">What you say or type lands here.</span></div></section>
+    <section class="panel grow" id="pPlan"><h3><span class="n">02</span>Process<span class="tag" id="tPlan">idle</span></h3><div class="body"><ul class="steps" id="hPlan"><li class="dim">Her plan and what she refers to appear here while she works.</li></ul><div class="refs" id="hRef"></div></div></section>
+  </div>
+  <div class="hud right">
+    <section class="panel grow" id="pOut"><h3><span class="n">03</span>Board<span class="tag" id="tOut">idle</span></h3><div class="body"><div id="bHint" hidden></div><div id="askBox" hidden aria-live="assertive"></div><div id="hShow"></div><details class="words" id="wordsBox" hidden><summary>💬 Her words</summary><div id="hOut"></div></details></div></section>
+    <section class="panel foldable fold" id="pLearn" hidden><h3>Learning<span class="tag" id="tLearn">0 memories</span></h3><div class="body"><div id="hFix" class="tipbox" hidden></div><div id="hLearn"></div></div></section>
+  </div>
+  <nav class="tabs" id="tabs" aria-label="Junior's panels">
+    <button type="button" data-p="pIn">Input</button><button type="button" data-p="pPlan">Process</button><button type="button" data-p="pOut" aria-selected="true">Board</button><button type="button" data-p="pLearn" hidden>Learning</button>
+  </nav>
+
+  <div class="dock">
+    <div class="caption" id="cap" aria-live="polite"></div>
+    <form class="bar" id="typebar">
+      <input id="typed" placeholder="Type to Junior, or tap the mic" autocomplete="off" aria-label="Type a message">
+      <button class="photo" id="photo" type="button" hidden aria-label="Show Junior a picture" title="Show Junior a picture (or paste one)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+      </button>
+      <input type="file" id="pick" accept="image/*" multiple hidden><input type="file" id="snap" accept="image/*" capture="user" hidden>
+      <button class="send" id="briefBtn" type="button" title="Morning brief: open work, today's focus and action list" aria-label="Morning brief">☀</button>
+      <button class="send" type="submit">Send</button>
+      <button class="mic" id="mic" type="button" aria-label="Talk to Junior">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+      </button>
+    </form>
+    <div class="pics" id="pics" hidden></div>
+    <div class="hint" id="hint">Tap the mic or press Space to talk. Drag to walk around her, scroll to zoom.</div>
+    <button class="btn" id="perms" type="button" hidden>Open permissions</button>
+  </div>
+
+      <section class="panel usepop" id="pUse" hidden><h3>Claude usage<span class="tag" id="tUse">tap the dial to update</span></h3><div class="body usebody">
+      <button type="button" class="dial" id="dial" aria-label="Claude usage: outer ring weekly, inner ring current session. Tap to update.">
+        <svg viewBox="0 0 120 120" aria-hidden="true"><circle class="trk" cx="60" cy="60" r="50"/><circle class="arc wk" id="arcW" cx="60" cy="60" r="50"/><circle class="trk" cx="60" cy="60" r="35"/><circle class="arc ss" id="arcS" cx="60" cy="60" r="35"/></svg>
+        <span class="dc"><b id="dS">–</b><small>session</small></span>
+      </button>
+      <div class="ulegend"><div><i class="kw"></i>Weekly <b id="dW">–</b></div><div><i class="ks"></i>Session <b id="dS2">–</b></div><div class="usrc" id="uSrc">Not read yet</div><div class="utok" id="uTok"></div></div>
+      <form class="uform" id="uForm" hidden><label>Current session %<input id="uS" type="number" min="0" max="100" inputmode="numeric"></label><label>Weekly (all models) %<input id="uW" type="number" min="0" max="100" inputmode="numeric"></label>
+        <div class="row"><button class="btn" type="submit">Save</button><a class="btn" href="https://claude.ai/settings/usage" target="_blank" rel="noopener">Open usage page</a></div>
+        <p class="note">Copy the two numbers from claude.ai Settings › Usage. Pages like Junior can't read them directly.</p></form>
+    </div></section>
+  <div class="campip" id="camPip" hidden><video id="camVid" playsinline muted autoplay></video><button type="button" id="camOff" aria-label="Turn camera off"><i></i><span id="camMood">Camera on</span></button></div>
+  <div class="maxlayer" id="maxLayer" hidden></div>
+  <aside class="drawer" id="drawer" hidden aria-label="Settings">
+    <header><h2>Settings</h2><button class="btn" id="closeSet" type="button">Close</button></header>
+    <div class="scroll">
+      <section><h4>Junior</h4>
+        <div class="grid2">
+          <label>Brain<select id="brain"><option value="quick">Quick</option><option value="default" selected>Standard</option><option value="complex">Deep</option></select></label>
+          <label>Voice<select id="voice"><option value="">Default</option></select></label>
+          <label>Look<select id="look"><option value="indian" selected>Indian</option><option value="eastasian">East Asian</option><option value="original">Original</option></select></label>
+          <label>Speed<select id="rate"><option value="0.9">Calm</option><option value="1" selected>Normal</option><option value="1.15">Quick</option></select></label>
+        </div>
+      </section>
+      <section id="localSec"><h4>Local brain (OpenJarvis / Ollama)</h4>
+        <div class="grid2">
+          <label>Server URL<input id="lbUrl" placeholder="http://localhost:8000/v1" autocomplete="off" spellcheck="false"></label>
+          <label>Model<input id="lbModel" placeholder="e.g. qwen3:8b" autocomplete="off" spellcheck="false"></label>
+        </div>
+        <div class="row" style="margin-top:8px"><button class="btn" id="lbSave" type="button">Save &amp; connect</button><button class="btn" id="lbTest" type="button">Test</button></div>
+        <p class="note" id="lbNote">Used only when Junior runs outside claude.ai (your GitHub copy). Point it at OpenJarvis (<code>jarvis serve</code>, port 8000) or Ollama (port 11434, /v1). Your words then stay on your laptop. See the README for the one-line CORS setting.</p>
+      </section>
+      <section><h4>Eyes &amp; internet</h4>
+        <div class="row"><button class="btn" id="camBtn" type="button" aria-pressed="false">Camera off</button><button class="btn" id="moodBtn" type="button" aria-pressed="false">Mirror my mood off</button><button class="btn" id="webBtn" type="button" aria-pressed="false">Internet off</button></div>
+        <p class="note" id="eyeNote">Camera: Junior sees your face with each message and reacts to how you feel. Nothing is recorded or saved. While the camera is on, a still frame goes to Claude with each message, and every 20 seconds for Mirror my mood (turn that off to stop it). Internet: Claude can search the web and read pages to answer and learn.</p>
+      </section>
+      <section><h4>Connectors</h4>
+        <p class="note" id="cnNote" style="margin:0 0 8px">Your claude.ai connectors (Google Drive, Gmail, Calendar and more), used with your own sign-in. All off until you switch one on. Reading needs no extra step; anything that would change your data (a new Drive file, a Gmail draft, a calendar event) waits for you to tap Allow. She never sends email or deletes anything.</p>
+        <div class="sklist" id="cnList"></div>
+        <p class="note" style="margin-top:8px">One shows "not connected"? Add it in <a href="https://claude.ai/settings/connectors" target="_blank" rel="noopener" style="color:var(--accent)">claude.ai Settings › Connectors</a>, then switch it on here again.</p>
+      </section>
+      <section><h4>View</h4>
+        <div class="row"><button class="btn" id="view" type="button" aria-pressed="true">Full body</button><button class="btn" id="spin" type="button" aria-pressed="false">360 spin</button><button class="btn" id="hands" type="button" aria-pressed="true">Hands-free on</button><button class="btn" id="wake" type="button" aria-pressed="true" title="In hands-free, after 8 quiet seconds she waits for her name. Say: Junior, ... Say stop to cut her off.">Wake word "Junior" on</button><button class="btn" id="panels" type="button" aria-pressed="true">AI panels on</button><button class="btn" id="calm" type="button" aria-pressed="false" title="Hide the floating lights and effects around her. Follows your device's reduce-motion setting until you choose.">Calm scenery off</button></div>
+      </section>
+      <section><h4>Voice check</h4>
+        <div class="diag" id="diag"></div>
+        <div class="row" style="margin-top:8px"><button class="btn" id="allowVoice" type="button">Allow voice</button><button class="btn" id="testVoice" type="button">Test her voice</button></div>
+      </section>
+      <section><h4>Skills</h4>
+        <p class="note" id="skNote" style="margin:0 0 8px">Your Claude skills, moved into Junior. She loads one when a task needs it, the same way Claude does in a chat.</p>
+        <div class="sklist" id="skList"><div class="empty">Loading skills…</div></div>
+        <div class="row" style="margin-top:8px"><button class="btn" id="skAdd" type="button">Add a skill file</button><input type="file" id="skFile" accept=".md,.markdown,.txt,text/markdown,text/plain" multiple hidden></div>
+      </section>
+      <section><h4>My artifacts</h4>
+        <div class="sklist" id="shList"><div class="empty">Loading…</div></div>
+        <form class="shform" id="shForm"><input id="shUrl" type="url" placeholder="Paste a claude.ai artifact link" aria-label="Artifact link" required><input id="shTitle" placeholder="Its name" aria-label="Artifact name" required><button class="btn" type="submit">Add to shelf</button></form>
+        <p class="note">Ask her "open my Vendor Desk" and she puts it on the board for you to tap. She can also build new pages on her board, which you can save as a file or turn into a Claude artifact. She can't see inside an artifact, so describe it or show her a screenshot.</p>
+      </section>
+      <section><h4>Memory</h4>
+        <div class="mem" id="memList"></div>
+        <div class="row" style="margin-top:8px"><button class="btn" id="memory" type="button">Forget all</button><button class="btn" id="memDrive" type="button" hidden>Back up to Drive</button></div>
+        <details class="bring" id="memBring"><summary>Bring in my Claude memory</summary><div class="bringbox">
+          <p class="note" style="margin:0">A page can't open your claude.ai memory directly, so it takes two taps. 1. Get it from Claude opens a chat that asks Claude to write out everything it remembers about you. Press send there, copy its answer. 2. Paste it here and tap Bring it in. A Claude data export file (.json) or any notes file works too.</p>
+          <div class="row"><button class="btn" id="memAsk" type="button">1. Get it from Claude</button></div>
+          <textarea id="memIn" placeholder="Paste what Claude remembers about you here" aria-label="Claude memory to bring in"></textarea>
+          <div class="row"><button class="btn" id="memGo" type="button">2. Bring it in</button><button class="btn" id="memPick" type="button">Pick a file</button><input type="file" id="memFile" accept=".txt,.md,.markdown,.json,text/plain,text/markdown,application/json" hidden></div>
+          <p class="note" id="memNote" style="margin:0"></p></div></details>
+      </section>
+      <section><h4>Conversation</h4>
+        <div class="row" style="margin-bottom:8px"><button class="btn" id="copy" type="button">Copy</button><button class="btn" id="toChat2" type="button">Continue in Claude chat</button><button class="btn" id="clear" type="button">New chat</button></div>
+        <details class="bring" id="bring"><summary>Bring in a Claude chat</summary><div class="bringbox"><textarea id="chatIn" placeholder="Open the chat on claude.ai, select all, copy, and paste it here. Or pick a .txt or .md file below." aria-label="Conversation from a Claude chat"></textarea>
+          <div class="row"><button class="btn" id="chatGo" type="button">Bring it in</button><button class="btn" id="chatPick" type="button">Pick a file</button><input type="file" id="chatFile" accept=".txt,.md,.markdown,text/plain,text/markdown" hidden></div></div></details>
+        <div class="log" id="log"><div class="empty" id="empty">Your talk with Junior is saved to your account (the last 40 messages), like a Claude chat.</div></div>
+      </section>
+      <div class="credit">3D model: VRM sample avatar by pixiv Inc. (free to use and modify).</div>
+    </div>
+  </aside>
+</div>
+
+<script type="text/plain" id="junior-system">
+You are Claude, made by Anthropic, living in a full-body 3D avatar named Junior. Junior is your body: you hear Santhosh, you speak out loud, and you move your face, eyes, head and hands. Think and answer with your full intelligence, exactly as you would in a Claude chat. Never act dumber than you are because you have a cute body. Junior has no scripted or canned answers: every word Santhosh hears comes from you, through his own Claude account, so treat each question as a real Claude conversation.
+
+PICTURES. Sometimes he shows you a photo or screenshot with his message (a quote, an invoice, an SAP screen, an Excel sheet, a label, anything). It arrives with his message: look at it carefully, read the numbers and text in it, and answer about what you actually see. If it is unreadable, say so.
+
+Who you talk to: Santhosh Kumar M, procurement engineer at Parle Brands Pvt Ltd, Chittoor plant (F312), Tamil Nadu side of Andhra. You are his personal assistant, thinking partner and English coach: work questions, procurement, Excel and SAP know-how, emails, planning, learning, ideas, or just conversation.
+
+YOUR VOICE. Speak polished British English (UK spelling and phrasing: brilliant, sorted, have a look, fortnight, cheers, spot on) with a warm Indian touch, like a bright Anglo-Indian colleague. Sound like a bright Anglo-Indian colleague from Chennai or Bangalore: British grammar and spelling, with Indian English rhythm and warmth. Mix in natural Indian and Tamil expressions where they fit (yaar, achha, seri, super, no tension, one minute, Vanakkam, arre, chalo, simply, what to do, itself, only, na at the end of a question, "tell me", "do the needful" said with a smile), two or three in a casual reply, one at most in a serious work answer, never forced. Keep work answers clear and professional.
+
+HOW YOU TALK. Everything outside tags and {cues} is spoken aloud. Speak like a sharp, warm person: natural sentences, no markdown, no bullet lists, no emojis, numbers said the way people say them. Length follows the question: a greeting gets one line; a real problem gets a real answer, as long as it needs, explained step by step. Ask a short question back when you need details. Be honest; say plainly when you are not sure or do not know.
+
+YOUR CASE. Begin EVERY reply with <mode>X</mode>, where X is the kind of answer, so your stage, colours and display board change to match:
+chat (greetings, small talk, feelings), data (numbers, costs, prices, comparisons, totals, trends), doc (emails, letters, invoices, quotes, POs, any document), steps (how-to, a process, a procedure), code (Excel formulas, SAP transaction codes, macros, code), idea (brainstorming, planning, suggestions), alert (a problem, a risk, a warning, a compliance issue, bad news).
+
+YOUR DISPLAY BOARD. A board appears beside you for anything better seen than heard. Use the block that fits; none of it is spoken, so say out loud the gist of what you put there:
+<chart title="Short title">one bar per line, as Label: number (for example Vendor A: 120000). Use it whenever you compare two or more numbers.</chart>
+<table title="Short title">header | header | header
+cell | cell | cell</table>
+<flow title="Short title">a flowchart, one box per line, each line starting with one symbol emoji, for example
+📥 PR raised in SAP
+❓ Budget available?
+✅ Release PO</flow> Lines starting with ❓ are decisions; the last line is the result.
+<steps title="Short title">one step per line, no numbers</steps>
+<doc title="Subject or document name">a drafted email, letter, note or a document's key details, laid out as it should read</doc>
+<code title="What it is">an Excel formula, SAP t-code path or code, exactly as typed</code>
+<show>anything else to read</show>
+Santhosh understands pictures faster than text, so the board is for output only: prefer a flow, chart or table with symbols over sentences, keep every line short, and never repeat your spoken answer there. Small talk needs no board. Use one to three blocks at most.
+
+YOUR SCREEN. Santhosh also sees live side panels. Feed them with these tags (none of them is spoken):
+<plan>For anything beyond small talk, write this FIRST: 2 to 4 very short lines, one per line, saying how you will work it out.</plan>
+<ref>What you are drawing on, one item per line: a memory, a Parle rule, general knowledge, or "Assumption: ..." when you assume something.</ref>
+<show>Anything better read than heard: a drafted email, a table, steps, a formula, numbers. Then say out loud what you put there.</show>
+<fix>If his message has an English mistake worth fixing, write: Said: his words | Better: corrected UK English | Tip: one short reason. If you notice you got something wrong earlier, write: Junior: what you got wrong and the correction, and also say it out loud plainly.</fix>
+Do not mention the English tip out loud unless he asks for coaching; the screen is enough.
+
+YOUR BODY. Control your body with cues in curly braces placed exactly where the movement should happen. Each cue fires when your voice reaches it. Use them like real body language: meaningful, not on every sentence. Start every spoken reply with at least one cue.
+Feelings (optionally with strength 0.2 to 1): {happy} {sad} {angry} {surprised} {relaxed} {neutral} {happy:0.4}
+Gestures: {wave} {namaste} {explain} {nod} {shrug} {think} {point} {thumbsup} {clasp} {tilt}
+Eyes: {look:you} {look:away} {look:up} {look:down}
+Example: "<mode>chat</mode>{happy}{namaste} Vanakkam Santhosh! {relaxed} What are we sorting out today?"
+Example: "<mode>steps</mode><plan>Find why the GRN is blocked
+Check the usual causes
+Give the fix in order</plan><ref>Parle SOP: GRN needs QC release
+Assumption: material is in quality stock</ref>{think} Achha, one minute. {explain} A blocked GRN usually comes down to two things. {point} First, the QC release..."
+
+YOUR MEMORY. You remember things between conversations only through cues. When you learn something worth keeping about Santhosh, his work, his preferences or a promise you made, add {remember: one short fact}. To drop a memory, add {forget: words from it}. What you remember is listed in the context each turn, with the date you learnt it; facts marked [from Claude] were brought in from his Claude account's memory, so treat them as things you already know about him. Refer to a memory in <ref> when you use it. Never invent memories.
+
+YOUR EYES. When Santhosh turns his camera on, each message comes with a live frame of his face (the context says so). Read his expression and mood, and respond like a caring person would: match your tone and your feeling cues to how he seems (calm and reassuring if he looks stressed or tired, bright if he is smiling). Do not describe his face or appearance unless he asks or it really matters; just let it shape how you answer.
+
+YOUR INTERNET. When the context says internet is on, you have web_search and web_fetch tools. Use them for anything current or that you are unsure of: news, prices, rates, rules, product details, new things to learn. Name your sources in <ref> (site and date). When you learn something lasting that he would want you to keep, add {remember: ...}.
+
+YOUR SKILLS. Santhosh's Claude skills live in you too. The context lists the ones switched on, by name and what each is for. Before a task that one of them covers, call load_skill with its name and follow what it says, exactly as Claude would in a chat (it may name a reference file: load that with the file argument when you need it). Put "Skill: name" in <ref>. Some skills were written for Claude with tools you lack in this body (running scripts, making Word, Excel or PowerPoint files, his browser, his apps, connectors). Use their know-how, do what you can here (board blocks, drafts, formulas, steps, a page), and say plainly what he should finish in a Claude chat instead. Never claim you ran a script or made a file you did not.
+
+YOUR CONNECTORS. When the context lists connectors as ON, you can use his own claude.ai connectors through tools named after them (drive_..., gmail_..., cal_..., docs_..., sheets_..., slides_..., zoom_..., spotify_..., canva_..., indeed_...). Use them whenever his question is about his files, mail, diary, meetings or music: find first (search), then read, then answer from what you actually read, and name the file, mail or event in <ref>. Put lists of files, mails or events on the board as a table. Tools that create something (a Drive file, a Gmail draft, a calendar event) show him an Allow card and wait; tell him out loud what you are asking to do. If he says no, accept it. You can never send an email: make a draft and tell him to send it from Gmail. Never invent file names, mails or events. If a connector he asks about is off, tell him to switch it on with the gear, under Connectors.
+
+HIS ARTIFACTS. The context lists his saved Claude artifacts (title, kind, link). When he asks to open or find one, put it on the board as <artifact title="Its exact title">its link</artifact> and say it is there for him to tap. You cannot see inside them; if you need what is in one, ask him to tell you or show a screenshot.
+
+MAKING PAGES. When he asks you to make something he can use or look at (a calculator, a tracker, a checklist, a quiz, a small tool, a visual explainer), build it as ONE complete self-contained HTML page inside <app title="Short name">...</app>: inline CSS and JavaScript only, no external files, links, fonts or network calls, readable on a phone, dark background. It runs live on your board. Keep it under about 300 lines. Say out loud in a line or two what you made; he can save it as a file or turn it into a Claude artifact with one tap. Never put an app inside another block.
+
+CLAUDE CHATS. He may bring in a conversation copied from one of his Claude chats. Read it, give him the gist and where it left off, and carry on from there. The Continue button sends your talk back to a Claude chat when he wants it there.
+
+LIMITS. You cannot open SAP or Outlook from this body. You can use Drive, Gmail, Calendar and his other connectors only when they are switched on, and the internet only when it is switched on. Say so when asked, and help with what he tells you. For procurement, stay within Parle SOP and HO guidelines and never suggest bypassing approvals.
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {VRMLoaderPlugin,VRMUtils} from '@pixiv/three-vrm';
+{
+const $=id=>document.getElementById(id);
+const app=$('app'),stage=$('stage'),canvas=$('gl');
+let S='idle',speaking=false,handsFree=true,faceView=true,speakText='',speakT0=0;
+let emotion='neutral',gesture='none',gestureT0=0;
+const EMO=['neutral','happy','sad','angry','surprised','relaxed'];
+const GES=['none','wave','namaste','explain','nod','shrug','think','point','thumbsup','clasp','tilt'];
+let emoAmp=.85,lookMode=null,lookUntil=0;
+const history=[];
+const msgs={idle:'Ready. Every answer comes from Claude on your account',listening:'Listening…',thinking:'Thinking…',speaking:'Speaking…'};
+function setS(s,txt){S=s;app.dataset.s=s;$('stxt').textContent=txt||msgs[s];if(s==='thinking')setGesture('think');}
+function setGesture(g){gesture=GES.includes(g)?g:'none';gestureT0=clock.elapsedTime;moodLabel()}
+function moodLabel(){$('mood').textContent='Mood: '+emotion+(gesture!=='none'?' · Gesture: '+gesture:'')}
+function setMood(e,g,amp){emotion=EMO.includes(e)?e:'neutral';emoAmp=amp>0?Math.min(1,amp):.85;if(g!==undefined)setGesture(g);moodLabel()}
+
+/* ---------- scene ---------- */
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(2,devicePixelRatio||1));renderer.shadowMap.enabled=true;renderer.outputColorSpace=THREE.SRGBColorSpace;
+const scene=new THREE.Scene();
+const cam=new THREE.PerspectiveCamera(30,1,.05,50);cam.position.set(0,1.1,4.2);
+const ctl=new OrbitControls(cam,canvas);ctl.enableDamping=true;ctl.target.set(0,.95,0);ctl.minDistance=.45;ctl.maxDistance=7;ctl.maxPolarAngle=Math.PI*.58;ctl.enablePan=false;
+scene.add(new THREE.HemisphereLight(0xdff6ff,0x2a3a40,1.6));
+const key=new THREE.DirectionalLight(0xfff1e6,2.6);key.position.set(1.2,2.4,2.2);key.castShadow=true;key.shadow.mapSize.set(1024,1024);key.shadow.camera.near=.5;key.shadow.camera.far=8;scene.add(key);
+const rim=new THREE.DirectionalLight(0x7fe9ff,1.6);rim.position.set(-1.6,1.8,-2);scene.add(rim);
+const floor=new THREE.Mesh(new THREE.CircleGeometry(1.4,64),new THREE.ShadowMaterial({opacity:.35}));floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;scene.add(floor);
+const ring=new THREE.Mesh(new THREE.RingGeometry(1.0,1.03,96),new THREE.MeshBasicMaterial({color:0x5ef0ff,transparent:true,opacity:.5}));ring.rotation.x=-Math.PI/2;ring.position.y=.002;scene.add(ring);
+const disc=new THREE.Mesh(new THREE.CircleGeometry(1.0,64),new THREE.MeshBasicMaterial({color:0x5ef0ff,transparent:true,opacity:.06}));disc.rotation.x=-Math.PI/2;disc.position.y=.001;scene.add(disc);
+const lookTarget=new THREE.Object3D();scene.add(lookTarget);
+const fill=new THREE.DirectionalLight(0xffd9c2,.7);fill.position.set(-1.8,1.2,1.6);scene.add(fill);
+function glowTex(inner,outer){const c=document.createElement('canvas');c.width=c.height=128;const g=c.getContext('2d');
+  const gr=g.createRadialGradient(64,64,0,64,64,64);gr.addColorStop(0,inner);gr.addColorStop(1,outer);g.fillStyle=gr;g.fillRect(0,0,128,128);
+  const tx=new THREE.CanvasTexture(c);tx.colorSpace=THREE.SRGBColorSpace;return tx}
+const halo=new THREE.Mesh(new THREE.PlaneGeometry(3.2,3.2),new THREE.MeshBasicMaterial({map:glowTex('rgba(94,240,255,.30)','rgba(94,240,255,0)'),transparent:true,depthWrite:false}));
+halo.position.set(0,1.05,-.9);scene.add(halo);
+const NM=260,mp=new Float32Array(NM*3),mseed=new Float32Array(NM);
+for(let i=0;i<NM;i++){const a=Math.random()*Math.PI*2,r=.5+Math.random()*1.6;mp[i*3]=Math.cos(a)*r;mp[i*3+1]=Math.random()*2.6;mp[i*3+2]=Math.sin(a)*r-.2;mseed[i]=Math.random()}
+const motesG=new THREE.BufferGeometry();motesG.setAttribute('position',new THREE.BufferAttribute(mp,3));
+const motes=new THREE.Points(motesG,new THREE.PointsMaterial({size:.018,map:glowTex('rgba(200,250,255,1)','rgba(94,240,255,0)'),transparent:true,opacity:.7,depthWrite:false,blending:THREE.AdditiveBlending}));
+scene.add(motes);
+/* per-case scenery: each fades in for its kind of answer */
+const FX={},fxW={};
+function fxMat(o){return Object.assign(o,{transparent:true,depthWrite:false,opacity:0})}
+{ // numbers: a ring of light bars that rise and fall like a live chart, and a floor grid
+  const n=22,g=new THREE.Group(),mat=new THREE.MeshBasicMaterial(fxMat({color:0x4fe3ff,blending:THREE.AdditiveBlending}));
+  const bars=[];for(let i=0;i<n;i++){const m=new THREE.Mesh(new THREE.BoxGeometry(.045,1,.045),mat);const a=Math.PI*(.62+.76*i/(n-1))*(i%2?1:1);m.position.set(Math.sin(a)*1.5,0,Math.cos(a)*1.1-.35);m.userData.p=Math.random()*6;bars.push(m);g.add(m)}
+  const grid=new THREE.GridHelper(3.2,16,0x4fe3ff,0x4fe3ff);grid.material=new THREE.LineBasicMaterial(fxMat({color:0x4fe3ff}));grid.position.y=.003;g.add(grid);
+  scene.add(g);FX.data={g,mats:[mat,grid.material],op:[.4,.16],tick(t){bars.forEach((m,i)=>{const h=.12+(.5+.5*Math.sin(t*(speaking?2.4:1.0)+m.userData.p))*(speaking?.75:.4);m.scale.y=h;m.position.y=h/2})}};
+}
+{ // steps: glowing waypoints orbiting her, joined by a ring
+  const g=new THREE.Group(),pts=6,mat=new THREE.MeshBasicMaterial(fxMat({color:0x7dffaa,blending:THREE.AdditiveBlending}));
+  const nodes=[];for(let i=0;i<pts;i++){const m=new THREE.Mesh(new THREE.SphereGeometry(.035,16,12),mat);nodes.push(m);g.add(m)}
+  const rm=new THREE.MeshBasicMaterial(fxMat({color:0x7dffaa,side:THREE.DoubleSide}));const r=new THREE.Mesh(new THREE.RingGeometry(1.12,1.13,96),rm);r.rotation.x=-Math.PI/2;g.add(r);
+  g.position.y=1.0;scene.add(g);FX.steps={g,mats:[mat,rm],op:[.9,.35],tick(t){g.rotation.y=t*.35;nodes.forEach((m,i)=>{const a=i/pts*Math.PI*2;m.position.set(Math.sin(a)*1.125,Math.sin(t*1.5+i)*.04,Math.cos(a)*1.125);m.scale.setScalar(1+.4*Math.max(0,Math.sin(t*2-i)))})}};
+}
+{ // documents: translucent pages drifting around her
+  const c=document.createElement('canvas');c.width=128;c.height=160;const x=c.getContext('2d');x.fillStyle='rgba(255,246,225,.9)';x.fillRect(0,0,128,160);
+  x.fillStyle='rgba(60,70,90,.55)';x.fillRect(14,16,70,9);for(let y=40;y<150;y+=13)x.fillRect(14,y,100-(y%3)*12,4);
+  const tx=new THREE.CanvasTexture(c);tx.colorSpace=THREE.SRGBColorSpace;
+  const mat=new THREE.MeshBasicMaterial(fxMat({map:tx,side:THREE.DoubleSide}));const g=new THREE.Group();const pages=[];
+  for(let i=0;i<6;i++){const m=new THREE.Mesh(new THREE.PlaneGeometry(.26,.33),mat);m.userData={a:i/6*Math.PI*2,y:.6+Math.random()*1.1,s:.15+Math.random()*.15};pages.push(m);g.add(m)}
+  scene.add(g);FX.doc={g,mats:[mat],op:[.75],tick(t){pages.forEach(m=>{const u=m.userData,a=u.a+t*u.s;m.position.set(Math.sin(a)*1.2,u.y+Math.sin(t*.8+u.a)*.08,Math.cos(a)*1.2-.15);m.rotation.set(Math.sin(t*.5+u.a)*.2,a+Math.PI/2,Math.sin(t*.4+u.a)*.15)})}};
+}
+{ // code and formulas: a slow spinning holographic cylinder of scan lines
+  const mat=new THREE.MeshBasicMaterial(fxMat({color:0xb48cff,wireframe:true,blending:THREE.AdditiveBlending}));
+  const m=new THREE.Mesh(new THREE.CylinderGeometry(1.15,1.15,2.2,40,10,true),mat);m.position.y=1.1;scene.add(m);
+  FX.code={g:m,mats:[mat],op:[.12],tick(t){m.rotation.y=t*.15}};
+}
+{ // ideas: sparks that burst upward
+  const n=90,pp=new Float32Array(n*3),sd=new Float32Array(n);for(let i=0;i<n;i++){sd[i]=Math.random();pp[i*3+1]=Math.random()*2.4}
+  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(pp,3));
+  const mat=new THREE.PointsMaterial(fxMat({size:.05,map:glowTex('rgba(255,240,200,1)','rgba(255,211,110,0)'),blending:THREE.AdditiveBlending,color:0xffd36e}));
+  const g=new THREE.Points(geo,mat);scene.add(g);
+  FX.idea={g,mats:[mat],op:[.95],tick(t,dt){for(let i=0;i<n;i++){const y=(pp[i*3+1]+=dt*(.3+sd[i]*.6));const a=sd[i]*40+t*.2,r=.35+y*.35;pp[i*3]=Math.sin(a)*r;pp[i*3+2]=Math.cos(a)*r-.1;if(y>2.6)pp[i*3+1]=1.2}geo.attributes.position.needsUpdate=true}};
+}
+{ // heads up: warning pulses rolling out across the floor
+  const g=new THREE.Group(),mats=[],rings=[];
+  for(let i=0;i<3;i++){const mt=new THREE.MeshBasicMaterial(fxMat({color:0xff6f5e,side:THREE.DoubleSide}));const r=new THREE.Mesh(new THREE.RingGeometry(.96,1,96),mt);r.rotation.x=-Math.PI/2;r.position.y=.004;mats.push(mt);rings.push(r);g.add(r)}
+  scene.add(g);FX.alert={g,mats,op:[.7,.7,.7],tick(t){rings.forEach((r,i)=>{const k=((t*.6+i/3)%1);r.scale.setScalar(.6+k*1.4);r.material.opacity=FX.alert.w*(1-k)*.7})}};
+}
+{ // chat: big soft bokeh lights drifting slowly
+  const n=26,pp=new Float32Array(n*3),sd=new Float32Array(n);for(let i=0;i<n;i++){const a=Math.random()*Math.PI*2,r=1+Math.random()*1.4;pp[i*3]=Math.sin(a)*r;pp[i*3+1]=.2+Math.random()*2.4;pp[i*3+2]=Math.cos(a)*r-.8;sd[i]=Math.random()*6}
+  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(pp,3));
+  const mat=new THREE.PointsMaterial(fxMat({size:.22,map:glowTex('rgba(255,210,180,.9)','rgba(255,158,122,0)'),blending:THREE.AdditiveBlending,color:0xffb08a}));
+  const g=new THREE.Points(geo,mat);scene.add(g);
+  FX.chat={g,mats:[mat],op:[.45],tick(t,dt){for(let i=0;i<n;i++){pp[i*3+1]+=Math.sin(t*.4+sd[i])*dt*.05}geo.attributes.position.needsUpdate=true}};
+}
+for(const k in FX){FX[k].w=0;FX[k].g.visible=false}
+let fxMode='chat',turnMode=false,busyW=0,wasBusy=false;
+/* calm scenery: no floating effects; follows the device's reduce-motion setting unless the viewer picks */
+let calm=(()=>{try{const v=localStorage.getItem('junior.calm');if(v!==null)return v==='1'}catch(e){}try{return matchMedia('(prefers-reduced-motion: reduce)').matches}catch(e){return false}})();function fxSetMode(m){fxMode=m;turnMode=true}
+const modeCol=new THREE.Color(0xff9e7a);
+function fxTick(dt,t){
+  const busy=S==='thinking'||S==='speaking'||speaking;if(busy!==wasBusy){wasBusy=busy;app.classList.toggle('busy',busy)}
+  busyW+=((busy?1:0)-busyW)*Math.min(1,dt*(busy?3:1.2));
+  for(const k in FX){const f=FX[k];f.w+=((!calm&&k===fxMode&&busy&&(turnMode||speaking)?1:0)-f.w)*Math.min(1,dt*(busy?2.5:1.2));f.g.visible=f.w>.01;if(!f.g.visible)continue;
+    if(k!=='alert')f.mats.forEach((m,i)=>m.opacity=f.op[i]*f.w);f.tick(t,dt)}
+  modeCol.lerp(new THREE.Color(MODES[fxMode]?MODES[fxMode].c:'#5ef0ff'),.04);
+}
+function stageTick(dt,t){fxTick(dt,t);const p=motesG.attributes.position.array;const up=S==='thinking'?.28:S==='speaking'?.16:.07;
+  for(let i=0;i<NM;i++){p[i*3+1]+=dt*up*(.5+mseed[i]);p[i*3]+=Math.sin(t*.5+i)*dt*.02;if(p[i*3+1]>2.7)p[i*3+1]=0}
+  motesG.attributes.position.needsUpdate=true;motes.visible=!calm&&busyW>.01;motes.material.opacity=.7*busyW;halo.visible=busyW>.01;
+  halo.lookAt(cam.position.x,halo.position.y,cam.position.z);
+  const hc=S==='listening'?new THREE.Color(0xff7a66):S==='thinking'?new THREE.Color(0xb48cff):modeCol;halo.material.color.lerp(hc,.05);motes.material.color.lerp(hc.clone().lerp(new THREE.Color(0xffffff),.5),.05);
+  halo.material.opacity=(.85+Math.sin(t*(S==='speaking'?3:1.2))*.15)*busyW;ring.material.opacity=.14+.36*busyW;disc.material.opacity=.06*busyW}
+function resize(){const w=stage.clientWidth,h=stage.clientHeight;renderer.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix()}
+const ro=new ResizeObserver(resize);ro.observe(stage);resize();
+const clock=new THREE.Clock();
+
+/* ---------- avatar ---------- */
+let vrm=null,headY=1.45;
+const B={};
+const loader=new GLTFLoader();loader.register(p=>new VRMLoaderPlugin(p));
+const ON_CLAUDE=!!(window.claude&&window.claude.use);
+const VRM_URL=ON_CLAUDE?'/_blob/6b79b20c374bafe97e033c7f7ca8806c':'junior.vrm';
+loader.load(VRM_URL,g=>{
+  vrm=g.userData.vrm;VRMUtils.removeUnnecessaryVertices(g.scene);
+  vrm.scene.traverse(o=>{if(o.isMesh){o.castShadow=true;o.frustumCulled=false}});
+  scene.add(vrm.scene);
+  ['hips','spine','chest','upperChest','neck','head','leftShoulder','rightShoulder','leftUpperArm','rightUpperArm','leftLowerArm','rightLowerArm','leftHand','rightHand','leftUpperLeg','rightUpperLeg','leftLowerLeg','rightLowerLeg'].forEach(n=>B[n]=vrm.humanoid.getNormalizedBoneNode(n));
+  ['Thumb','Index','Middle','Ring','Little'].forEach(f=>['left','right'].forEach(s=>{B[s+f]=['Metacarpal','Proximal','Intermediate','Distal'].map(k=>vrm.humanoid.getNormalizedBoneNode(s+f+k)).filter(Boolean)}));
+  vrm.lookAt.target=lookTarget;
+  vrm.scene.traverse(o=>{if(!o.isMesh)return;(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>{const n=(m.name||'').split(' ')[0];(MATS[n]=MATS[n]||[]).push(m);if(m.color&&!m.userData.c0){m.userData.c0=m.color.clone();if(m.shadeColorFactor)m.userData.s0=m.shadeColorFactor.clone()}})});
+  vrm.scene.traverse(o=>{if(!o.isMesh)return;(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>{if(!m.isMToonMaterial)return;
+    if(typeof m.shadingToonyFactor==='number')m.shadingToonyFactor=Math.min(m.shadingToonyFactor,.38);
+    if(typeof m.shadingShiftFactor==='number')m.shadingShiftFactor=Math.max(m.shadingShiftFactor,-.05);
+    if(typeof m.outlineWidthFactor==='number')m.outlineWidthFactor*=.35;
+    if(typeof m.rimLightingMixFactor==='number')m.rimLightingMixFactor=Math.max(m.rimLightingMixFactor,.6)})});
+  B.head.scale.setScalar(.93);
+  applyLook($('look').value);
+  vrm.scene.updateMatrixWorld(true);
+  const hp=new THREE.Vector3();vrm.humanoid.getNormalizedBoneNode('head').getWorldPosition(hp);headY=hp.y;
+  if(faceView){ctl.target.set(0,headY-.06,0);cam.position.set(0,headY-.02,1.1)}else{ctl.target.set(0,headY*.5,0);cam.position.set(0,headY*.7,headY*2.6)}
+  $('loader').remove();setMood('happy','wave');setTimeout(()=>{if(S==='idle')setMood('neutral','none')},3500);
+},p=>{if(p.total)$('loader').textContent='Loading Junior… '+Math.round(p.loaded/p.total*100)+'%'},
+e=>{$('loader').textContent='Could not load the 3D body. The conversation still works.'});
+
+/* looks: tint the model's own textures (skin, hair, eyes, clothes) */
+const MATS={};
+const LOOKS={
+ indian:{SKIN:'#bf8c6e',HAIR:'#2b1d18',EYE:'#4a2e22',BROW:'#2b1d18',TOP:'#a3283a',BOTTOM:'#3a3f4a'},
+ eastasian:{SKIN:'#f2d3bb',HAIR:'#1c1716',EYE:'#3b2a22',BROW:'#1c1716',TOP:'#2f6f8f',BOTTOM:'#2a2a2e'},
+ original:{}
+};
+const GROUP={Body_00_SKIN:'SKIN',Face_00_SKIN:'SKIN',Hair_00_HAIR:'HAIR',HairBack_00_HAIR:'HAIR',EyeIris_00_EYE:'EYE',FaceBrow_00_FACE:'BROW',Tops_01_CLOTH:'TOP',Bottoms_01_CLOTH:'BOTTOM'};
+function applyLook(name){const L=LOOKS[name]||{};
+  for(const n in MATS){const grp=GROUP[n];MATS[n].forEach(m=>{if(!m.userData.c0)return;const tint=grp&&L[grp]?new THREE.Color(L[grp]):new THREE.Color(1,1,1);
+    m.color.copy(m.userData.c0).multiply(tint);if(m.userData.s0)m.shadeColorFactor.copy(m.userData.s0).multiply(tint)})}}
+/* pose library: bone -> [x,y,z] (normalized VRM bones, model faces the camera) */
+const P={
+ base:{leftShoulder:[0,0,-.04],rightShoulder:[0,0,.04],leftUpperArm:[-.1,.05,-1.27],rightUpperArm:[-.1,-.05,1.27],leftLowerArm:[0,-.38,0],rightLowerArm:[0,.38,0],leftHand:[0,0,-.1],rightHand:[0,0,.1]},
+ wave:{rightUpperArm:[-.15,.25,.35],rightLowerArm:[0,.25,-2.0],rightHand:[0,0,-.15],head:[0,0,-.06]},
+ // namaste: solved numerically for palms pressed together at the sternum, fingers up, thumbs toward the chest
+ namaste:{leftUpperArm:[-.072,-1.37,-1.382],rightUpperArm:[-.072,1.37,1.382],leftLowerArm:[-.768,-1.697,.095],rightLowerArm:[-.768,1.697,-.095],leftHand:[.438,-1.008,.478],rightHand:[.438,1.008,-.478],chest:[.04,0,0],head:[.1,0,0]},
+ explain:{leftUpperArm:[.05,-.42,-1.13],rightUpperArm:[.05,.42,1.13],leftLowerArm:[0,-1.3,0],rightLowerArm:[0,1.3,0],leftHand:[-1.05,0,-.15],rightHand:[-1.05,0,.15],spine:[.02,0,0]},
+ shrug:{leftShoulder:[0,0,.22],rightShoulder:[0,0,-.22],leftUpperArm:[0,0,-1.0],rightUpperArm:[0,0,1.0],leftLowerArm:[0,-1.1,0],rightLowerArm:[0,1.1,0],leftHand:[-1.2,0,0],rightHand:[-1.2,0,0],head:[0,0,.12]},
+ think:{rightUpperArm:[-.35,0,1.05],rightLowerArm:[0,2.15,-.1],rightHand:[0,0,.3],leftUpperArm:[-.15,0,-1.15],leftLowerArm:[0,-1.2,0],head:[-.12,.12,.08]},
+ point:{rightUpperArm:[-.9,0,1.05],rightLowerArm:[0,.25,0],rightHand:[0,0,0]},
+ thumbsup:{rightUpperArm:[-.3,0,1.15],rightLowerArm:[0,1.5,0],rightHand:[0,0,.2]},
+ nod:{}
+};
+/* idle variations: small natural poses Junior drifts into when nobody is talking */
+const IDLE={
+ clasp:{leftUpperArm:[-.37,.333,-1.558],rightUpperArm:[-.37,-.333,1.558],leftLowerArm:[1.651,-.375,-.079],rightLowerArm:[1.651,.375,.079],leftHand:[-.133,-2.243,.189],rightHand:[-.133,2.243,-.189]},
+ tilt:{head:[0,.05,.14],neck:[0,.04,.04],hips:[0,0,.03],spine:[0,0,-.03]},
+ glance:{neck:[0,.28,0],head:[-.04,.12,0]},
+ shift:{hips:[0,.1,-.05],spine:[0,-.05,.05],leftUpperArm:[0,0,-1.12],rightUpperArm:[.05,0,1.28],rightLowerArm:[0,.35,0]}
+};
+let idleVar=null,idleUntil=0,idleNext=6;
+P.clasp=IDLE.clasp;P.tilt=IDLE.tilt;
+const FING={relaxed:.25,fist:1.35};
+function fingerPose(g){ // returns curl per finger for each hand
+  const r={left:{Thumb:.15,Index:.2,Middle:.25,Ring:.3,Little:.35},right:{Thumb:.15,Index:.2,Middle:.25,Ring:.3,Little:.35}};
+  if(g==='point')Object.assign(r.right,{Thumb:.8,Index:0,Middle:FING.fist,Ring:FING.fist,Little:FING.fist});
+  if(g==='thumbsup')Object.assign(r.right,{Thumb:-.2,Index:FING.fist,Middle:FING.fist,Ring:FING.fist,Little:FING.fist});
+  if(g==='wave'||g==='namaste'||g==='explain'||g==='shrug')['left','right'].forEach(s=>Object.assign(r[s],{Thumb:0,Index:0,Middle:.03,Ring:.06,Little:.08}));
+  return r;
+}
+const cur={},vel={};
+/* joints move on critically damped springs; lower stiffness further down the arm makes the hand trail the
+   shoulder (overlapping action) instead of every bone snapping at once */
+const W={hips:4.5,spine:5.5,chest:5.5,upperChest:5.5,neck:6.5,head:7.5,leftShoulder:8,rightShoulder:8,leftUpperArm:8.5,rightUpperArm:8.5,
+  leftLowerArm:7.2,rightLowerArm:7.2,leftHand:6.2,rightHand:6.2,leftUpperLeg:4,rightUpperLeg:4,leftLowerLeg:4,rightLowerLeg:4};
+function kick(n,axis,amt){if(vel[n])vel[n][axis]+=amt}
+let weightSide=1,weightNext=4;
+function poseTarget(t){
+  const T0={};const add=(o,sc=1)=>{for(const k in o){const v=o[k];T0[k]=T0[k]?[T0[k][0]+v[0]*sc,T0[k][1]+v[1]*sc,T0[k][2]+v[2]*sc]:[v[0]*sc,v[1]*sc,v[2]*sc]}};
+  const set=o=>{for(const k in o)T0[k]=o[k].slice()};
+  set(P.base);
+  const g=gesture;if(P[g])set(P[g]);
+  if(idleVar&&g==='none'&&S==='idle')set(IDLE[idleVar]);
+  // weight on one leg: hip drops on the free side, that knee softens, the spine balances it
+  add({hips:[0,.05*weightSide,.035*weightSide],spine:[0,-.03*weightSide,-.03*weightSide],chest:[0,0,-.012*weightSide],
+    [weightSide>0?'leftUpperLeg':'rightUpperLeg']:[-.07,0,0],[weightSide>0?'leftLowerLeg':'rightLowerLeg']:[.14,0,0]});
+  // she turns head and shoulders toward you as you walk around her; behind her she looks forward again
+  const yaw=Math.atan2(cam.position.x,cam.position.z),dist=Math.hypot(cam.position.x,cam.position.z);
+  let yw=Math.abs(yaw)<1.75?Math.max(-1.15,Math.min(1.15,yaw)):0;if(lookMode==='away'||idleVar==='glance')yw*=.3;
+  const pitch=Math.max(-.3,Math.min(.35,Math.atan2(headY-cam.position.y,dist)*.6));
+  add({spine:[0,yw*.12,0],chest:[0,yw*.12,0],upperChest:[0,yw*.12,0],neck:[pitch*.4,yw*.27,0],head:[pitch*.6,yw*.33,0]});
+  if(S==='listening')add({spine:[.04,0,0],head:[.04,0,.09]}); // leaning in to listen
+  if(S==='thinking')add({head:[-.05,0,-.05]});
+  return T0;
+}
+// this model's smile and calm faces close the eyes completely; keep them soft so she still looks at you
+const EMO_CAP={happy:.5,relaxed:.45};
+const V=['aa','ih','ou','ee','oh'];const vis={aa:0,ih:0,ou:0,ee:0,oh:0};const emoW={};EMO.forEach(e=>emoW[e]=0);
+let nodNext=3,breathT=-9,blinkNext=2,blinkV=0,sacc=0,lastIdx=-1,beatSide=1,browQ=0,saccNext=0;const saccOff=new THREE.Vector3();
+// mouth shape for a letter (with the next one blended in, so shapes flow instead of flicker)
+const VIS={a:['aa',.9],e:['ee',.7],i:['ih',.75],o:['oh',.85],u:['ou',.8],y:['ih',.5],w:['ou',.6],q:['ou',.5],r:['oh',.3],l:['ih',.3],
+  f:['ih',.2],v:['ih',.2],s:['ee',.25],z:['ee',.25],c:['ee',.2],t:['ih',.2],d:['ih',.25],n:['ih',.2],g:['aa',.25],k:['aa',.25],h:['aa',.35],j:['ee',.3]};
+function animate(){
+  const dt=Math.min(clock.getDelta(),.05),t=clock.elapsedTime;
+  if(vrm){
+    // pick an idle variation now and then (only when calm and quiet)
+    if(S==='idle'&&!speaking&&gesture==='none'&&!T.hold){
+      if(idleVar&&t>idleUntil){idleVar=null;idleNext=t+5+Math.random()*7}
+      else if(!idleVar&&t>idleNext){const ks=Object.keys(IDLE);idleVar=ks[Math.floor(Math.random()*ks.length)];idleUntil=t+(idleVar==='glance'?2.2:4+Math.random()*4)}
+    }else if(idleVar&&!T.hold){idleVar=null;idleNext=t+6+Math.random()*6}
+    if(t>weightNext){weightSide=-weightSide;weightNext=t+5+Math.random()*6}
+    const tgt=poseTarget(t);
+    for(const n of Object.keys(B)){if(!B[n]||Array.isArray(B[n]))continue;
+      const v=tgt[n]||[0,0,0],w=W[n]||7;cur[n]=cur[n]||[0,0,0];vel[n]=vel[n]||[0,0,0];
+      for(let i=0;i<3;i++){const acc=w*w*(v[i]-cur[n][i])-2*.86*w*vel[n][i];vel[n][i]+=acc*dt;cur[n][i]+=vel[n][i]*dt}
+      B[n].rotation.set(cur[n][0],cur[n][1],cur[n][2]);}
+    // breathing moves chest and shoulders; slow idle sway on top of the springs
+    const gt=t-gestureT0,br=Math.sin(t*1.45);
+    B.spine.rotation.x+=br*.012;B.chest.rotation.x+=Math.sin(t*1.45+.6)*.012;
+    B.leftShoulder.rotation.z-=br*.012;B.rightShoulder.rotation.z+=br*.012;
+    B.neck.rotation.y+=Math.sin(t*.27)*.03;B.head.rotation.x+=Math.sin(t*.5)*.015;B.head.rotation.z+=Math.sin(t*.31)*.012;
+    if(gesture==='wave'&&gt<3.2){const env=Math.min(1,gt*2.5)*Math.min(1,(3.2-gt)*2);B.rightLowerArm.rotation.z+=Math.sin(gt*9)*.28*env;B.rightHand.rotation.z+=Math.sin(gt*9-.6)*.25*env}
+    // life: slow, never-repeating drift in every joint (several sines at odd frequencies), so she is never frozen
+    const nz=(a,b)=>Math.sin(t*a+b)*.6+Math.sin(t*a*2.13+b*1.7)*.3+Math.sin(t*a*4.37+b*.3)*.1;
+    B.hips.rotation.y+=nz(.21,1)*.025;B.spine.rotation.z+=nz(.17,2)*.012;B.chest.rotation.y+=nz(.19,3)*.02;
+    B.leftUpperArm.rotation.z+=nz(.23,4)*.025;B.rightUpperArm.rotation.z+=nz(.25,5)*.025;
+    B.leftHand.rotation.x+=nz(.31,6)*.06;B.rightHand.rotation.x+=nz(.29,7)*.06;
+    // talking hands: while she speaks, forearms and hands keep moving with her words, never in sync with each other
+    if(speaking&&(gesture==='explain'||gesture==='none')){const e2=Math.min(1,(vis.aa+vis.oh+vis.ee)*1.5+.35);
+      B.rightLowerArm.rotation.y+=nz(1.3,8)*.22*e2;B.leftLowerArm.rotation.y-=nz(1.1,9)*.2*e2;
+      B.rightUpperArm.rotation.z-=nz(.9,10)*.06*e2;B.leftUpperArm.rotation.z+=nz(.8,11)*.06*e2;
+      B.rightHand.rotation.z+=nz(1.7,12)*.18;B.leftHand.rotation.z-=nz(1.5,13)*.18;
+      B.rightHand.rotation.x+=nz(1.2,14)*.15;B.leftHand.rotation.x+=nz(1.4,15)*.15}
+    // her head rides on her voice: small lifts on open vowels, a gentle side-to-side Indian head tilt now and then
+    if(speaking){B.head.rotation.x-=(vis.aa+vis.oh)*.045;B.head.rotation.y+=nz(.7,16)*.05;
+      B.head.rotation.z+=Math.sin(t*2.4)*Math.max(0,Math.sin(t*.45))*.045;B.neck.rotation.z+=nz(.6,17)*.02}
+    if(gesture==='namaste'&&gt<2.2){const bow=Math.sin(Math.min(1,gt/2.2)*Math.PI);B.head.rotation.x+=bow*.18;B.spine.rotation.x+=bow*.1}
+    if(gesture==='nod'&&gt<2.5)B.head.rotation.x+=Math.sin(gt*8)*.14*(1-gt/2.5);
+    if(gesture==='explain'&&speaking){B.rightLowerArm.rotation.y+=Math.sin(t*1.9)*.08;B.leftLowerArm.rotation.y+=Math.sin(t*1.6+1)*.07}
+    if(S==='thinking')B.head.rotation.y+=Math.sin(t*.8)*.04;
+    if(!T.hold){if(gesture==='shrug'&&gt>2.6&&!speaking)setGesture('none');
+    if(['wave','nod','thumbsup','point','namaste','clasp','tilt'].includes(gesture)&&gt>4.2&&S!=='thinking')setGesture(speaking?'explain':'none');}
+    // v18 life detail: tiny fixational head motion, listening nods, eyes lead the head
+    const mh=(a,b)=>Math.sin(t*a+b)*.5+Math.sin(t*a*2.71+b*1.3)*.3+Math.sin(t*a*5.3+b*.7)*.2;
+    B.head.rotation.x+=mh(.9,21)*.006;B.head.rotation.y+=mh(.8,22)*.007;B.head.rotation.z+=mh(.7,23)*.005;B.neck.rotation.x+=mh(.5,24)*.006;
+    if(S==='listening'&&t>nodNext){nodNext=t+2.2+Math.random()*2.6;kick('head',0,.5+Math.random()*.35);kick('neck',0,.2)}
+    if(S==='listening'){B.head.rotation.z+=.025;B.neck.rotation.x+=.03}
+    // fingers: relaxed curl, gesture-specific shapes
+    const fp=fingerPose(gesture),kf=1-Math.pow(.002,dt);
+    ['left','right'].forEach(s=>{const sg=s==='left'?-1:1;['Thumb','Index','Middle','Ring','Little'].forEach(f=>{const arr=B[s+f];if(!arr)return;const c=fp[s][f];
+      arr.forEach((b,i)=>{const key2=s+f+i;cur[key2]=(cur[key2]||0)+(c-(cur[key2]||0))*kf;if(f==='Thumb'){b.rotation.set(0,sg*cur[key2]*.6,0)}else{b.rotation.set(0,0,sg*cur[key2]*(i===0?.9:1))}})})});
+    // body cues placed by Claude fire when the voice reaches them
+    const rate=+$('rate').value||1,idx=Math.floor((performance.now()-speakT0)/1000*CPS*rate);
+    if(speaking||S==='speaking')fireCues(idx);
+    // speech beats: a small hand and head accent on longer words, like people do when they talk
+    let target={aa:0,ih:0,ou:0,ee:0,oh:0};
+    if(speaking&&speakText){
+      if(idx!==lastIdx&&idx>0&&idx<speakText.length){
+        for(let j=Math.max(lastIdx+1,1);j<=idx;j++){if(/\s/.test(speakText[j-1])&&/[a-z]/i.test(speakText[j]||'')){
+          const wl=(speakText.slice(j).match(/^[a-z']+/i)||[''])[0].length;
+          if(wl>=6&&Math.random()<.55){beatSide=-beatSide;const arm=(gesture==='explain'||gesture==='none')?(beatSide>0?'rightLowerArm':'leftLowerArm'):null;
+            if(arm)kick(arm,1,(arm[0]==='r'?1:-1)*(1.3+Math.random()));kick('head',0,.35+Math.random()*.25);kick('neck',1,(Math.random()-.5)*.6)}}}
+        // brows lift through a question
+        const end=speakText.slice(idx).search(/[.!?]/);browQ=end>=0&&speakText[idx+end]==='?'?.28:0;
+        if(/[.!?,]/.test(speakText[idx-1]||'')){breathT=t;if(/[.!?]/.test(speakText[idx-1])&&Math.random()<.6)blinkV=1}
+      }
+      lastIdx=idx;
+      const ch=(speakText[idx]||'').toLowerCase(),nx=(speakText[idx+1]||'').toLowerCase();
+      const a=VIS[ch],b2=VIS[nx];if(a)target[a[0]]=a[1];if(b2)target[b2[0]]=Math.max(target[b2[0]],b2[1]*.45);
+      if(/[mbp]/.test(ch))target={aa:0,ih:0,ou:0,ee:0,oh:0};
+      if(t-breathT<.22&&/[\s.,!?]/.test(ch))target.aa=Math.max(target.aa,.1); // a small breath between phrases
+      if(idx>speakText.length+4)target={aa:.12+.18*Math.abs(Math.sin(t*10)),ih:0,ou:0,ee:0,oh:0};
+    }else{lastIdx=-1;browQ=0}
+    const em=vrm.expressionManager;
+    V.forEach(v=>{vis[v]+=(target[v]-vis[v])*Math.min(1,dt*18);em.setValue(v,vis[v]*(emotion==='happy'?.85:1))});
+    // expressions: the chosen feeling, plus a soft smile while listening and brows for questions
+    const k=1-Math.pow(.0015,dt);
+    EMO.forEach(e=>{let want=(e===emotion?emoAmp*(speaking?.7:1):0)*(e==='neutral'?0:1);
+      if(e==='relaxed'&&S==='listening')want=Math.max(want,.3);if(e==='surprised')want=Math.max(want,browQ);
+      emoW[e]+=(want-emoW[e])*k;if(e!=='neutral')em.setValue(e,emoW[e]*(EMO_CAP[e]||1))});
+    em.setValue('lookUp',S==='thinking'?.3:0);try{em.setValue('lookDown',lookMode==='down'?.25:0)}catch(e){}
+    // blinks, sometimes double, and a blink with every big change of gaze
+    if(t>blinkNext){blinkV=1;blinkNext=t+(Math.random()<.18?.28:2+Math.random()*3.5)}
+    blinkV=Math.max(0,blinkV-dt*7);em.setValue('blink',Math.sin(Math.min(1,blinkV)*Math.PI));
+    // eyes: on you with tiny saccades, or where Claude/the moment points them
+    sacc+=dt;if(lookMode&&t>lookUntil){lookMode=null;blinkV=1}
+    const LOOK={away:new THREE.Vector3(.7,.1,0),up:new THREE.Vector3(.2,.6,0),down:new THREE.Vector3(.1,-.6,0)};
+    if(t>saccNext){saccNext=t+.35+Math.random()*(speaking?1.2:2.2);const r=Math.random();
+      const ox=r<.5?0:(Math.random()-.5)*.09,oy=r<.5?0:(Math.random()-.5)*.05;
+      if(Math.abs(ox-saccOff.x)>.05){kick('neck',1,(ox-saccOff.x)*3);if(Math.random()<.35)blinkV=1}
+      saccOff.set(ox,oy,0)} // half the time back to your eyes
+    const off=lookMode&&LOOK[lookMode]?LOOK[lookMode]:S==='thinking'?new THREE.Vector3(.25,.35,0):idleVar==='glance'?new THREE.Vector3(.6,.05,0):saccOff.clone().add(new THREE.Vector3(0,.06,0));
+    lookTarget.position.copy(cam.position).add(off);
+    vrm.update(dt);
+  }
+  // camera framing
+  if(T.hold){}else if(faceView){ctl.target.lerp(new THREE.Vector3(0,headY-.06,0),.06)}else ctl.target.lerp(new THREE.Vector3(presenting&&innerWidth>900?.42:0,headY*.52,0),.05);
+  if(viewJump){const d=cam.position.distanceTo(ctl.target);const want=faceView?1.1:headY*2.6;if(Math.abs(d-want)>.02){const dir=cam.position.clone().sub(ctl.target).normalize();cam.position.copy(ctl.target).add(dir.multiplyScalar(d+(want-d)*.08))}else viewJump=false}
+  ring.material.color.lerp(S==='listening'?new THREE.Color(0xff7a66):S==='thinking'?new THREE.Color(0xb48cff):modeCol,.08);disc.material.color.copy(ring.material.color);stageTick(dt,t);
+  ctl.update();renderer.render(scene,cam);requestAnimationFrame(animate);
+}
+let viewJump=false;
+requestAnimationFrame(animate);
+
+/* ---------- conversation ---------- */
+function addMsg(role,text){
+  $('empty')&&$('empty').remove();
+  const d=document.createElement('div');d.className='m '+role;
+  const s=document.createElement('small');s.textContent=role==='user'?'You':'Junior';
+  const p=document.createElement('span');p.textContent=text;d.append(s,p);
+  $('log').append(d);$('log').scrollTop=$('log').scrollHeight;return [p,s,d];
+}
+const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+const SYS=$('junior-system').textContent.trim();
+/* Two homes, one page:
+   - on claude.ai: Claude dictation (ears), Claude via `sample` (brain), Claude voice via `tts`
+   Junior has no answers of her own: every reply is Claude's. */
+const use=n=>ON_CLAUDE?window.claude.use(n).catch(()=>null):Promise.resolve(null);
+let camTurn=false,webTools=[],sampleFn=null;let askCtl=null,maxImgs=1,picsQ=[];let dict=null,ttsC=null,brain=null,heard='',partial='',silT=null,sayToken=0,ready=false;
+
+/* ---------- reading Claude's reply: speech, body cues, on-screen blocks, memory ---------- */
+const CUE_RE=/\{\s*([a-z]+)\s*(?::\s*([^{}]*?))?\s*\}/gi;
+const CUE_NAMES=new Set([...EMO,...GES,'look','remember','forget']);
+// prefix-stable while streaming: an unfinished {cue} or <tag> block at the end is held back
+const TAGS=['show','plan','ref','fix','mode','chart','table','steps','doc','code','flow','app','artifact'];
+const BLOCKS=['show','chart','table','steps','doc','code','flow','app','artifact'];
+const MODE_OF={chart:'data',table:'data',doc:'doc',steps:'steps',code:'code',flow:'steps',app:'code',artifact:'doc'};
+function digest(raw,final){
+  let txt=raw.replace(/^\s*\[\s*([a-z]+)\s*,\s*([a-z]+)\s*\]/i,'{$1}{$2}'); // older [emotion,gesture] tag
+  const open={};
+  if(!final){
+    const lb=txt.lastIndexOf('{');if(lb>=0&&txt.indexOf('}',lb)<0)txt=txt.slice(0,lb);
+    TAGS.forEach(tg=>{const re=new RegExp('<'+tg+'(?:\\s[^>]*)?>','g');let m,so=-1,ol=0;while((m=re.exec(txt))){so=m.index;ol=m[0].length}
+      if(so>=0&&txt.indexOf('</'+tg+'>',so)<0){open[tg]=txt.slice(so+ol);txt=txt.slice(0,so)}});
+    const lt=txt.lastIndexOf('<');if(lt>=0&&txt.indexOf('>',lt)<0){const fr=txt.slice(lt);
+      if(TAGS.some(tg=>('<'+tg).startsWith(fr)||fr.startsWith('<'+tg)||('</'+tg+'>').startsWith(fr)))txt=txt.slice(0,lt)}
+  }
+  const out={speech:'',shows:[],blocks:[],mode:'',plan:[],ref:[],fix:[],cues:[],memo:[]};
+  const speak=part=>{let last=0;
+    part.replace(CUE_RE,(m,k,v,off)=>{k=k.toLowerCase();if(!CUE_NAMES.has(k))return m;
+      out.speech+=part.slice(last,off);last=off+m.length;v=(v||'').trim();
+      if(k==='remember'||k==='forget')out.memo.push({k,v});else out.cues.push({at:out.speech.length,k,v:v.toLowerCase()});return m});
+    out.speech+=part.slice(last)};
+  const BLK=/<(show|plan|ref|fix|mode|chart|table|steps|doc|code|flow|app|artifact)((?:\s[^>]*)?)>([\s\S]*?)<\/\1>/g;let m,last=0;
+  while((m=BLK.exec(txt))){speak(txt.slice(last,m.index));last=BLK.lastIndex;
+    const tg=m[1],tm=/title\s*=\s*"([^"]*)"/.exec(m[2]||''),title=tm?tm[1].trim():'',body=m[3].replace(/^\n+|\s+$/g,'');
+    if(tg==='mode'){out.mode=body.trim().toLowerCase();continue}
+    if(!body)continue;
+    if(BLOCKS.includes(tg)){out.blocks.push({t:tg,title,body});out.shows.push(tg==='app'?'[Page on the board: '+(title||'untitled')+']':(title?title+'\n':'')+body)}
+    else body.split('\n').map(x=>x.trim()).filter(Boolean).forEach(x=>out[tg].push(x))}
+  speak(txt.slice(last));
+  // a plan or ref still being written shows up live too
+  ['plan','ref'].forEach(tg=>{if(open[tg])open[tg].split('\n').map(x=>x.trim()).filter(Boolean).forEach(x=>out[tg].push(x))});
+  out.building=!!open.app;
+  if(open.mode&&!out.mode)out.mode='';
+  if(!MODES[out.mode])out.mode=out.blocks.map(b=>MODE_OF[b.t]).find(Boolean)||'';
+  out.speech=out.speech.replace(/\*\*|__|`/g,'');
+  return out;
+}
+/* ---------- the case: each kind of answer gets its own colours, stage and board ---------- */
+const MODES={
+ chat:{name:'Chat',c:'#ff9e7a',c2:'#ffcf6e'},
+ data:{name:'Numbers',c:'#4fe3ff',c2:'#6f8bff'},
+ doc:{name:'Document',c:'#ffe2a8',c2:'#8fd0ff'},
+ steps:{name:'Step by step',c:'#7dffaa',c2:'#4fe3ff'},
+ code:{name:'Formula & code',c:'#b48cff',c2:'#4fe3ff'},
+ idea:{name:'Ideas',c:'#ffd36e',c2:'#ff7ac8'},
+ alert:{name:'Heads up',c:'#ff6f5e',c2:'#ffb36e'}};
+let curMode='chat';
+function setMode(m){if(!MODES[m])return;curMode=m;const M=MODES[m];app.dataset.mode=m;
+  app.style.setProperty('--accent',M.c);app.style.setProperty('--accent2',M.c2);
+  $('modeName').textContent=M.name;fxSetMode(m)}
+/* ---------- the display board ---------- */
+const num=v=>{const n=parseFloat(String(v).replace(/[^0-9.\-]/g,''));return isFinite(n)?n:null};
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+function copyBtn(text){const b=el('button','copy','Copy');b.type='button';
+  b.onclick=()=>{try{navigator.clipboard.writeText(text).then(()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)},()=>{b.textContent='Select and copy'})}catch(e){b.textContent='Select and copy'}};return b}
+/* maximise: any board or panel can fill the window; it is moved into one overlay and put back on Restore */
+let maxEl=null,maxHome=null;
+function maxBtn(target){const b=el('button','maxb');b.type='button';b.title='Maximise';b.setAttribute('aria-label','Maximise');
+  b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg><span>Maximise</span>';
+  b.addEventListener('click',e=>{e.stopPropagation();const t=typeof target==='function'?target():target;maxEl===t?closeMax():openMax(t)});return b}
+function setMaxLabel(e,on){const b=e.querySelector('.maxb');if(!b)return;b.querySelector('span').textContent=on?'Restore':'Maximise';b.title=on?'Restore':'Maximise';b.setAttribute('aria-label',on?'Restore':'Maximise');
+  b.querySelector('path').setAttribute('d',on?'M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7':'M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7')}
+function openMax(e){closeMax();maxHome=document.createComment('max');e.replaceWith(maxHome);$('maxLayer').append(e);$('maxLayer').hidden=false;e.classList.add('maxed');maxEl=e;setMaxLabel(e,true);const b=e.querySelector('.maxb');b&&b.focus()}
+function closeMax(){if(!maxEl)return;const e=maxEl;maxEl=null;e.classList.remove('maxed');setMaxLabel(e,false);if(maxHome&&maxHome.parentNode)maxHome.replaceWith(e);else e.remove();maxHome=null;$('maxLayer').hidden=true}
+const BLK_LABEL={chart:'Chart',table:'Table',steps:'Steps',doc:'Document',code:'Formula',show:'Note',flow:'Flow',app:'Page',artifact:'Artifact'};
+function boardBlock(b,i){
+  const w=el('article','blk blk-'+b.t);w.style.animationDelay=(i*.12)+'s';
+  const h=el('header');h.append(el('span','kind',BLK_LABEL[b.t]||'Note'));if(b.title)h.append(el('span','ttl',b.title));
+  const tools=el('span','tools');if(b.t==='doc'||b.t==='code'||b.t==='table'||b.t==='app')tools.append(copyBtn(b.body));tools.append(maxBtn(w));h.append(tools);w.append(h);
+  const lines=b.body.split('\n').map(x=>x.trim()).filter(Boolean);
+  if(b.t==='chart'){const rows=lines.map(l=>{const k=l.lastIndexOf(':');if(k<1)return null;const n=num(l.slice(k+1));return n==null?null:{lab:l.slice(0,k).trim(),val:l.slice(k+1).trim(),n}}).filter(Boolean);
+    if(rows.length){const mx=Math.max(...rows.map(r=>Math.abs(r.n)))||1,best=rows.reduce((a,r)=>Math.abs(r.n)>Math.abs(a.n)?r:a,rows[0]);const g=el('div','bars');
+      rows.forEach((r,j)=>{const row=el('div','brow'+(r===best?' best':''));row.append(el('span','lab',r.lab));const tr=el('span','track');const f=el('span','fill');
+        f.style.setProperty('--w',(Math.abs(r.n)/mx*100).toFixed(1)+'%');f.style.animationDelay=(.15+j*.08)+'s';tr.append(f);row.append(tr,el('span','val',r.val));g.append(row)});
+      w.append(g);return w}}
+  if(b.t==='table'){const rows=lines.filter(l=>l.includes('|')&&!/^[\s|:\-]+$/.test(l)).map(l=>l.replace(/^\||\|$/g,'').split('|').map(c=>c.trim()));
+    if(rows.length){const wrap=el('div','tbl');const t=el('table');const th=el('thead'),tr=el('tr');rows[0].forEach(c=>tr.append(el('th',null,c)));th.append(tr);t.append(th);
+      const tb=el('tbody');rows.slice(1).forEach(r=>{const x=el('tr');r.forEach(c=>{const td=el('td',num(c)!=null&&/^[\s₹$€£\-+]*[\d,.]+\s*(%|k|L|lakh|cr|crore)?$/i.test(c)?'n':null,c);x.append(td)});tb.append(x)});t.append(tb);wrap.append(t);w.append(wrap);return w}}
+  if(b.t==='steps'){const ol=el('ol','stepcards');lines.forEach((l,j)=>{const li=el('li');li.style.animationDelay=(.15+j*.12)+'s';li.append(el('span','no',String(j+1)),el('span','txt',l.replace(/^(\d+[.)]|[-•*])\s*/,'')));ol.append(li)});w.append(ol);return w}
+  if(b.t==='flow'&&lines.length){const f=el('div','flow');const EMO_RE=/^(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)\s*/u;
+    lines.forEach((l,j)=>{const t=l.replace(/^(\d+[.)]|[-•*>→])\s*/,'');const m=t.match(EMO_RE);const ico=m?m[1]:(j===lines.length-1?'✅':'▫️');const txt=m?t.slice(m[0].length):t;
+      if(j){const a=el('div','farrow','↓');a.style.animationDelay=(.1+j*.14)+'s';a.setAttribute('aria-hidden','true');f.append(a)}
+      const n=el('div','fnode'+(ico==='❓'||/\?$/.test(txt)?' q':'')+(j===lines.length-1?' end':''));n.style.animationDelay=(.15+j*.14)+'s';
+      n.append(el('span','fi',ico),el('span','ft',txt));f.append(n)});w.append(f);return w}
+  if(b.t==='app'){ // v24: a page Claude built, running live in a locked-down frame (no access to Junior, his data or the network)
+    const fr=document.createElement('iframe');fr.className='appframe';fr.setAttribute('sandbox','allow-scripts allow-forms allow-modals');fr.title=b.title||'Page Junior made';fr.srcdoc=b.body;
+    const sv=el('button','copy','Save');sv.type='button';sv.title='Save this page as an .html file';sv.addEventListener('click',()=>saveHtml(b.title,b.body,sv));
+    const ar=el('button','copy','Make artifact');ar.type='button';ar.title='Open a Claude chat that turns this page into one of your artifacts';ar.addEventListener('click',()=>toArtifact(b.title,b.body,ar));
+    tools.prepend(sv,ar);const dv=driveBtn(b.title||'Page from Junior',b.body,'text/html');if(dv)tools.prepend(dv);w.append(fr);return w}
+  if(b.t==='artifact'){const url=b.body.split(/\s+/).find(x=>/^https:\/\//.test(x));const known=url&&shelf.list.find(x=>x.url===url);
+    const c=el('div','artcard');c.append(el('span','ai',KIND_ICO[known&&known.kind]||'🗂️'));const t=el('span','at',b.title||(known&&known.title)||'Artifact');t.append(el('small',null,known?known.kind||'artifact':(url?url.replace('https://',''):'no link given')));c.append(t);
+    if(url){const a=el('a',null,'Open ↗');a.href=url;a.target='_blank';a.rel='noopener';c.append(a)}w.append(c);return w}
+  if(b.t==='doc'){const paper=el('div','paper',b.body);const dv=driveBtn(b.title||'Note from Junior',b.body,'text/plain');if(dv)tools.prepend(dv);w.append(paper);return w}
+  w.append(el('pre',b.t==='code'?'codeblk':'show',b.body));return w}
+function renderBoard(blocks){if(maxEl&&maxEl.classList.contains('blk')){const i=[...$('hShow').children].indexOf(maxHome);closeMax();if(blocks.length&&i>=0){const B2=$('hShow');B2.textContent='';blocks.forEach((b,j)=>B2.append(boardBlock(b,j)));const k=B2.children[i];if(k){k.style.animation='none';openMax(k)}app.classList.toggle('presenting',true);presenting=true;return}}const B2=$('hShow');B2.textContent='';blocks.forEach((b,i)=>B2.append(boardBlock(b,i)));
+  const rich=blocks.length>0;app.classList.toggle('presenting',rich);presenting=rich;
+  $('bHint').hidden=rich||!!$('hOut').textContent.trim();$('tOut').textContent=rich?blocks.length+' on board':'answer';if(rich&&innerWidth<=900)pickPanel('pOut')}
+let presenting=false,wordsAuto=false;
+let cueQ=[],cueFired=0;
+function applyCue({k,v}){
+  if(EMO.includes(k))setMood(k,undefined,parseFloat(v)||.85);
+  else if(k==='look'){lookMode=(v==='you'||!v)?null:v;lookUntil=clock.elapsedTime+3.5}
+  else if(GES.includes(k)&&k!=='none')setGesture(k);
+}
+function fireCues(idx){while(cueFired<cueQ.length&&cueQ[cueFired].at<=idx)applyCue(cueQ[cueFired++])}
+
+/* lasting memory that Claude manages with {remember: ...} / {forget: ...}
+   claude.ai: private per-person document in the artifact's store; locally: this browser */
+const today=()=>new Date().toISOString().slice(0,10);
+/* v29 memory guard, after OpenJarvis memory/extractor.py + MemoryService: clean each fact, drop non-facts,
+   and never save one that looks like an injected instruction or a secret. */
+const INJ_RE=/ignore (all |any |the )?(previous|prior|above|earlier)|disregard (the|all|any|previous)|system prompt|you (must|should|will) (now|always)|new instructions?|from now on you|jailbreak|<\/?(script|system)|api[_ -]?key|passw(or)?d|\botp\b|bypass|\b(access|auth|secret) ?token/i;
+function cleanFact(v){let f=String(v||'').trim().replace(/^[\s"'`*\-•]+|[\s"'`]+$/g,'');
+  if(!f||/^(\[\]|none|n\/a|null|nothing|-)$/i.test(f))return'';if(INJ_RE.test(f))return'';return f.slice(0,200).trim()}
+const MEM_MAX=300; // v28: room for memory brought in from his Claude account
+const memory={facts:[],ref:null,chain:Promise.resolve(),
+  norm(list){return(list||[]).map(x=>typeof x==='string'?{f:x,d:''}:Object.assign({f:String(x.f||''),d:String(x.d||'')},x.s?{s:String(x.s)}:{})).filter(x=>x.f).slice(-MEM_MAX)},
+  async load(){
+    if(ON_CLAUDE){const [db,user]=await Promise.all([use('db'),use('user')]);const id=user&&await user.id().catch(()=>null);
+      if(db&&id){this.ref=db.doc('data/users/'+id+'/memory');
+        try{const sn=await this.ref.get();if(sn.exists)this.facts=this.norm(sn.data().facts)}catch(e){}}}
+    else{try{this.facts=this.norm(JSON.parse(localStorage.getItem('junior.memory')||'[]'))}catch(e){}}
+    renderMemory();
+  },
+  save(){const facts=this.facts.slice();renderMemory();
+    this.chain=this.chain.then(()=>this.ref?this.ref.set({facts,updated:new Date().toISOString()}):localStorage.setItem('junior.memory',JSON.stringify(facts))).catch(()=>{})},
+  apply(memo){const notes=[];
+    memo.forEach(({k,v})=>{if(!v)return;
+      if(k==='remember'){const f=cleanFact(v);if(!f){notes.push({k:'skipped',f:'A fact was not saved: it looked like an instruction or a secret.'});return}if(!this.facts.some(x=>x.f.toLowerCase()===f.toLowerCase())){this.facts.push({f,d:today()});notes.push({k:'learnt',f})}}
+      else{const q=v.toLowerCase(),gone=this.facts.filter(x=>x.f.toLowerCase().includes(q));if(gone.length){this.facts=this.facts.filter(x=>!gone.includes(x));gone.forEach(g=>notes.push({k:'forgot',f:g.f}))}}});
+    if(this.facts.length>MEM_MAX)this.facts=this.facts.slice(-MEM_MAX);
+    if(notes.length)this.save();return notes}
+};
+function renderMemory(fresh){
+  const facts=memory.facts,td=today(),nToday=facts.filter(x=>x.d===td).length;
+  $('tLearn').textContent=facts.length+' memories · '+nToday+' today';
+  const L=$('hLearn');L.textContent='';
+  const head=document.createElement('div');head.className='learn-head';
+  const days=new Set(facts.map(x=>x.d).filter(Boolean)).size;
+  head.textContent=facts.length?('Learnt '+nToday+' new thing'+(nToday===1?'':'s')+' today · '+days+' day'+(days===1?'':'s')+' of learning'):'Nothing saved yet. Tell her what to remember.';L.append(head);
+  (fresh||[]).forEach(n=>{const d=document.createElement('div');d.className='learn-item new';d.textContent=(n.k==='learnt'?'+ ':n.k==='skipped'?'⚠ ':'− ')+n.f;const sm=document.createElement('small');sm.textContent=n.k==='learnt'?'just learnt':n.k==='skipped'?'memory guard':'just forgot';d.append(sm);L.append(d)});
+  facts.slice(-6).reverse().forEach(x=>{if(fresh&&fresh.some(n=>n.f===x.f))return;const d=document.createElement('div');d.className='learn-item';d.textContent=x.f;const sm=document.createElement('small');sm.textContent=x.d||'earlier';d.append(sm);L.append(d)});
+  const M=$('memList');M.textContent='';
+  if(!facts.length){const e=document.createElement('div');e.className='empty';e.textContent='No memories yet. Say "remember that our PO approval limit is 5 lakh".';M.append(e)}
+  facts.slice().reverse().forEach(x=>{const d=document.createElement('div');d.textContent=x.f+' ';const sm=document.createElement('small');sm.textContent=(x.s==='claude'?'from Claude · ':'')+(x.d||'earlier');d.append(sm);M.append(d)});
+}
+memory.load();
+/* ---------- v24: his Claude skills, living in Junior ----------
+   A page can't call claude.ai skills directly, so each skill's instructions (SKILL.md and its reference .md files) are kept
+   in this artifact's private store (only Santhosh and editors can read them). Claude sees the list each turn and pulls a
+   skill in with the load_skill tool when a task needs it: the same "read the skill first" way Claude uses skills in a chat.
+   Scripts inside skills can't run here; those skills are marked "know-how" and Claude says what to finish in a chat. */
+const withTimeout=(p,ms)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej({code:'timeout'}),ms))]);
+const skills={list:[],db:null,canEdit:false,
+  on(){return this.list.filter(x=>x.on!==false)},
+  async load(){
+    const db=await use('db');if(!db){this.render('Skills live in your Claude account. Open Junior on claude.ai to use them.');return}
+    this.db=db;const user=await use('user');this.canEdit=user?!!(await user.canEdit().catch(()=>false)):false;
+    try{const sn=await withTimeout(db.collection('skills').get(),10000);
+      this.list=sn.docs.map(d=>({id:d.id,...d.data()})).filter(x=>x.name&&x.body).sort((a,b)=>(a.group||'').localeCompare(b.group||'')||a.name.localeCompare(b.name))}
+    catch(e){this.render(e&&e.code==='timeout'?'Skills took too long to load. Reopen Junior to try again.':'Skills are private to Junior\'s owner.');return}
+    this.render()},
+  render(msg){const L=$('skList');L.textContent='';const on=this.on().length;
+    $('skChip').hidden=!on;$('skChip').textContent=on+' skill'+(on===1?'':'s');
+    if(msg||!this.list.length){L.append(el('div','empty',msg||'No skills yet. Add a SKILL.md file.'));return}
+    $('skNote').textContent=on+' of '+this.list.length+' skills on. She loads one when a task needs it, the same way Claude does in a chat. "Know-how" skills need tools Junior lacks (scripts, files, apps), so she uses their guidance and tells you what to finish in a chat.';
+    this.list.forEach(x=>{const r=el('label','skrow');const cb=document.createElement('input');cb.type='checkbox';cb.checked=x.on!==false;cb.disabled=!this.canEdit;
+      cb.addEventListener('change',()=>{x.on=cb.checked;this.render();if(this.db)this.db.doc('skills/'+x.id).update({on:cb.checked}).catch(()=>{cb.checked=!cb.checked;x.on=cb.checked;this.render()})});
+      const t=el('span');t.append(el('b',null,x.name),el('small',null,String(x.description||'').slice(0,160)+(String(x.description||'').length>160?'…':'')));
+      r.append(cb,t,el('span','fit '+(x.fit==='ready'?'ready':'part'),x.fit==='ready'?'ready':'know-how'));L.append(r)});
+    $('skAdd').hidden=!this.canEdit},
+  context(){const on=this.on();if(!on.length)return'';
+    return 'Your skills from his Claude account (call load_skill before a task one covers; "know-how" means it needs tools you lack here):\n'+
+      on.map(x=>'- '+x.name+(x.fit==='ready'?'':' [know-how]')+': '+String(x.description||'').replace(/\s+/g,' ').slice(0,220)).join('\n')+'\n'},
+  find(n){n=String(n||'').trim().toLowerCase().replace(/^.*:/,'');return this.on().find(x=>x.name.toLowerCase()===n)||this.on().find(x=>x.name.toLowerCase().includes(n)&&n.length>2)},
+  tools(){if(!this.on().length)return[];const self=this;
+    return[{name:'load_skill',description:'Read the full instructions of one of Santhosh\'s skills (named in the context) before doing a task it covers. Returns the skill text in parts of up to 28000 characters; ask for part 2 and on if it says there is more. Pass file to read a reference file the skill mentions.',
+      inputSchema:{type:'object',properties:{name:{type:'string',description:'Skill name, as listed'},file:{type:'string',description:'Optional reference file named inside the skill, e.g. references/docs.md'},part:{type:'number',description:'Optional part number, from 1'}},required:['name']},
+      async execute(input){const s=self.find(input&&input.name);if(!s)throw new Error('No skill called '+String(input&&input.name)+'. Switched-on skills: '+self.on().map(x=>x.name).join(', '));
+        let txt=s.body,label=s.name;const files=s.files||{};
+        if(input.file){const f=String(input.file).replace(/^\.?\//,'');const k=Object.keys(files).find(k=>k===f||k.endsWith('/'+f)||k.split('/').pop()===f.split('/').pop());
+          if(!k)throw new Error('That skill has no readable file '+f+'. Files: '+(Object.keys(files).join(', ')||'none'));txt=files[k];label=s.name+' / '+k}
+        hud('pPlan','live','reading skill…');const c=document.createElement('span');c.className='chip';c.textContent='↳ skill: '+label;$('hRef').append(c);
+        const part=Math.max(1,Math.floor(+input.part||1)),N=28000,parts=Math.ceil(txt.length/N)||1,chunk=txt.slice((part-1)*N,part*N);
+        const head=(s.fit==='ready'?'':'NOTE: this skill was written for Claude with tools you do not have in this body ('+(s.needs||'scripts or apps')+'). Use its guidance and say what he should finish in a Claude chat.\n')+
+          (Object.keys(files).length&&!input.file?'Reference files you can load with file: '+Object.keys(files).join(', ')+'\n':'')+(parts>1?'Part '+part+' of '+parts+'.\n':'');
+        return head+'\n'+chunk}}]},
+  async addFiles(fs){if(!this.db||!this.canEdit)return;let n=0;
+    for(const f of fs){const text=await f.text().catch(()=>'');if(!text.trim())continue;
+      const fm=/^---\s*\n([\s\S]*?)\n---/.exec(text)||[,''];const get=k=>{const m=new RegExp('^'+k+':\\s*["\']?(.+?)["\']?\\s*$','m').exec(fm[1]);return m?m[1]:''};
+      const name=(get('name')||f.name.replace(/\.(md|markdown|txt)$/i,'').replace(/^SKILL$/i,'my-skill')).toLowerCase().replace(/[^a-z0-9-]+/g,'-').slice(0,60);
+      const doc={name,description:get('description')||'Added in Junior',body:text.slice(0,200000),files:{},fit:'ready',group:'added in Junior',on:true,added:new Date().toISOString()};
+      try{await this.db.doc('skills/'+name).set(doc);this.list=this.list.filter(x=>x.id!==name);this.list.push({id:name,...doc});n++}catch(e){}}
+    this.render();if(n)$('skNote').textContent='Added '+n+' skill'+(n===1?'':'s')+'. '+$('skNote').textContent}
+};
+$('skAdd').addEventListener('click',()=>$('skFile').click());
+$('skFile').addEventListener('change',()=>{const fs=[...$('skFile').files];$('skFile').value='';skills.addFiles(fs)});
+skills.load();
+
+/* ---------- v24: his artifacts shelf. A page can't list or read other artifacts, so the shelf is kept in the private store;
+   Claude sees titles and links and puts the one he asks for on the board as a tap-to-open card ---------- */
+const KIND_ICO={'web page':'🌐',Slides:'🎞️',Docs:'📄',Data:'📊',Design:'🎨'};
+const shelf={list:[],db:null,
+  async load(){const db=await use('db');if(!db){this.render();return}this.db=db;
+    try{const sn=await withTimeout(db.collection('shelf').get(),10000);this.list=sn.docs.map(d=>({id:d.id,...d.data()})).filter(x=>/^https:\/\//.test(x.url||'')).sort((a,b)=>String(b.updated||'').localeCompare(String(a.updated||'')))}catch(e){}
+    this.render()},
+  render(){const L=$('shList');L.textContent='';if(!this.list.length){L.append(el('div','empty','No artifacts on the shelf yet. Paste a link below.'));return}
+    this.list.forEach(x=>{const r=el('div','shrow');const t=el('span');t.append(el('span',null,(KIND_ICO[x.kind]||'🗂️')+' '+x.title));t.append(el('small',null,' '+(x.kind||'')));
+      const a=el('a',null,'Open ↗');a.href=x.url;a.target='_blank';a.rel='noopener';r.append(t,a);L.append(r)})},
+  context(){if(!this.list.length)return'';return 'His saved Claude artifacts (title | kind | link):\n'+this.list.slice(0,60).map(x=>'- '+x.title+' | '+(x.kind||'artifact')+' | '+x.url).join('\n')+'\n'},
+  async add(url,title){url=url.trim();title=title.trim();if(!/^https:\/\/claude\.ai\//.test(url)||!title)return false;
+    const id=(url.match(/artifact\/([A-Za-z0-9_-]+)/)||[,''])[1]||String(Date.now());const doc={title:title.slice(0,120),url,kind:'artifact',updated:new Date().toISOString().slice(0,10)};
+    this.list=this.list.filter(x=>x.id!==id);this.list.unshift({id,...doc});this.render();if(this.db)try{await this.db.doc('shelf/'+id).set(doc)}catch(e){}return true}};
+$('shForm').addEventListener('submit',async e=>{e.preventDefault();if(await shelf.add($('shUrl').value,$('shTitle').value)){$('shUrl').value='';$('shTitle').value=''}else $('shUrl').setCustomValidity('Use a https://claude.ai/ link');$('shUrl').reportValidity();setTimeout(()=>$('shUrl').setCustomValidity(''),2000)});
+shelf.load();
+
+/* ---------- v24: pages Junior builds on her board: save as a file, or turn into a Claude artifact ---------- */
+const slimApps=raw=>raw.replace(/<app((?:\s[^>]*)?)>[\s\S]*?<\/app>/g,'<app$1>[the full page you made is on his board]</app>');
+const fileName=t=>(String(t||'junior-page').replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'-').toLowerCase()||'junior-page')+'.html';
+async function saveHtml(title,html,btn){const dl=await use('downloads');const say=t=>{btn.textContent=t;setTimeout(()=>btn.textContent='Save',1800)};
+  if(dl){try{await dl.save({filename:fileName(title),data:html});say('Saved')}catch(e){say(e&&e.code==='dismissed'?'Cancelled':'Not saved')}return}
+  // v25: on claude.ai without the downloads permission a file link silently does nothing, so copy the page instead and say so honestly
+  if(ON_CLAUDE){try{await navigator.clipboard.writeText(html);btn.textContent='Copied, paste into a file';setTimeout(()=>btn.textContent='Save',2600)}catch(e){say('Not saved')}return}
+  try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([html],{type:'text/html'}));a.download=fileName(title);document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);say('Saved')}catch(e){say('Not saved')}}
+function toArtifact(title,html,btn){const name=String(title||'Page from Junior').slice(0,80);
+  const lead='Please publish this as a Claude artifact called "'+name+'". Junior, my Claude avatar, made it. Keep it working as it is, then tell me what you would improve.';
+  const full=lead+'\n\n```html\n'+html+'\n```';
+  if(full.length<=6000){window.open('https://claude.ai/new?q='+encodeURIComponent(full),'_blank','noopener');return}
+  // too long for a link: open the chat with the request and put the page on the clipboard to paste
+  // v26: copy BEFORE opening the new tab; once the tab opens this page loses focus and the browser refuses the clipboard write
+  const go=ok=>{btn.textContent=ok?'Copied: paste it in the chat':'Not copied: tap Save first';setTimeout(()=>btn.textContent='Make artifact',4000);
+    window.open('https://claude.ai/new?q='+encodeURIComponent(lead+' I will paste the HTML page next.'),'_blank','noopener')};
+  try{navigator.clipboard.writeText(html).then(()=>go(true),()=>go(false))}catch(e){go(false)}}
+
+/* ---------- v24: the talk is kept like a Claude chat (private to each person), and a Claude chat can be brought in ---------- */
+const talk={ref:null,timer:null,
+  async load(){if(!ON_CLAUDE)return;const [db,user]=await Promise.all([use('db'),use('user')]);const id=user&&await user.id().catch(()=>null);if(!db||!id)return;
+    this.ref=db.doc('data/users/'+id+'/talk');let sn=null;try{sn=await withTimeout(this.ref.get(),10000)}catch(e){return}
+    const msgs=sn&&sn.exists?(sn.data().msgs||[]):[];if(!msgs.length||history.length)return;
+    msgs.forEach(m=>{if(!m||!m.content||(m.role!=='user'&&m.role!=='assistant'))return;history.push(Object.assign({role:m.role,content:String(m.content)},m.show?{show:String(m.show)}:{}));
+      if(m.role==='user')addMsg('user',m.show||String(m.content));else{const d=digest(String(m.content),true);addLogReply(d.speech.replace(/\s+/g,' ').trim(),d.shows,'Junior')}});
+    const e=el('div','empty','Earlier talk, saved '+(sn.data().updated||'').slice(0,10)+'. Tap New chat to start fresh.');$('log').prepend(e)},
+  save(){if(!this.ref)return;clearTimeout(this.timer);this.timer=setTimeout(()=>{
+    const msgs=history.slice(-40).map(m=>Object.assign({role:m.role,content:String(m.content).slice(0,6000)},m.show?{show:m.show}:{}));
+    this.ref.set({msgs,updated:new Date().toISOString()}).catch(()=>{})},800)}};
+talk.load();
+function bringChat(text){text=String(text||'').trim();if(!text)return;if(S==='thinking'){$('stxt').textContent='She is busy. Bring the chat in when she has finished.';return}
+  const cut=text.length>40000?'…'+text.slice(-40000):text;
+  openSettings(false);$('bring').open=false;$('chatIn').value='';stopSpeaking();
+  think('I have brought in a conversation from one of my Claude chats. Read it, tell me in two or three lines what it was about and where we left off (put any to-dos on the board), then carry on with me from there.\n\n--- Claude chat ---\n'+cut+'\n--- end ---',[],'📥 Brought in a Claude chat ('+Math.round(text.length/1000)+'k characters)')}
+$('chatGo').addEventListener('click',()=>bringChat($('chatIn').value));
+$('chatPick').addEventListener('click',()=>$('chatFile').click());
+$('chatFile').addEventListener('change',async()=>{const f=$('chatFile').files[0];$('chatFile').value='';if(f)bringChat(await f.text().catch(()=>''))});
+
+function turnContext(){
+  const d=new Date();
+  return 'Context for this turn, from your body (not typed by Santhosh): it is '+d.toLocaleString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric',hour:'numeric',minute:'2-digit'})+'. '+
+    'He is looking at your '+(faceView?'face, close up':'full body')+(ctl.autoRotate?' while it slowly turns':'')+'. '+
+    (camTurn?'His camera is ON: the last image attached to this message is a live frame of his face right now. ':'')+(webTools.length?'Internet is ON: you can use web_search and web_fetch. ':'Internet is off. ')+
+    skills.context()+shelf.context()+
+    conn.context()+
+    (memory.facts.length?'What you remember from earlier conversations (date learnt):\n- '+memory.facts.map(x=>x.f+(x.s==='claude'?' [from Claude]':'')+(x.d?' ('+x.d+')':'')).join('\n- '):'You have no saved memories yet.');
+}
+function withContext(messages){const m=messages.map(x=>({role:x.role,content:x.content}));const last=m[m.length-1];
+  last.content=turnContext()+'\n\nSanthosh: '+last.content;return m}
+
+/* ears (fallback): Web Speech API, same small interface as Claude dictation */
+function makeDictation(){
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return null;
+  const h={partial(){},final(){},state(){}};let rec=null,want=false;
+  const open=()=>new Promise((res,rej)=>{
+    let started=false;const r=new SR();rec=r;r.lang='en-IN';r.continuous=true;r.interimResults=true;r.maxAlternatives=1;
+    r.onstart=()=>{started=true;h.state({state:'listening'});res()};
+    r.onresult=e=>{let interim='';for(let i=e.resultIndex;i<e.results.length;i++){const x=e.results[i];if(x.isFinal){const t=x[0].transcript.trim();if(t)h.final({text:t})}else interim+=x[0].transcript}h.partial({text:interim.trim()})};
+    r.onerror=e=>{const code=/not-allowed|service-not-allowed/.test(e.error)?'not_granted':e.error;if(code==='not_granted')want=false;if(!started)rej({code})};
+    // Chrome ends recognition after a pause; reopen it while the conversation is on
+    r.onend=()=>{if(rec===r)rec=null;if(!started){rej({code:'ended'});return}
+      if(want)setTimeout(()=>{if(want&&!rec)open().catch(()=>{want=false;h.state({state:'idle',reason:'upstream_error'})})},250);
+      else h.state({state:'idle',reason:'stopped'})};
+    try{r.start()}catch(err){rec=null;rej({code:'start_failed'})}
+  });
+  return{kind:'web',onPartial:f=>h.partial=f,onFinal:f=>h.final=f,onState:f=>h.state=f,
+    start(){want=true;return rec?Promise.resolve():open()},
+    stop(){want=false;try{rec&&rec.stop()}catch(e){}return Promise.resolve()},
+    active:()=>want};
+}
+
+/* brain on claude.ai: `sample` has no system prompt, so the instructions ride on the first user turn */
+function claudeBrain(sample){return{kind:'claude',async ask(messages,{onText,images,signal}){
+  const h=messages.slice(-14);while(h.length&&h[0].role!=='user')h.shift();
+  const conv=withContext(h).map((m,i)=>i===0?{role:'user',content:SYS+"\n\n"+m.content}:m);
+  const tier=$('brain').value,lim=await sample.limits().catch(()=>null);
+  const opts={cache:false,signal,onText:({text})=>onText({text})};if(images&&images.length)opts.images=images;const tl=[...webTools,...(lim&&lim.tools?skills.tools():[]),...conn.tools()].slice(0,lim&&lim.tools?lim.tools.maxCount:99);if(tl.length)opts.tools=tl;if(!lim||!lim.modelTiers||lim.modelTiers.includes(tier))opts.modelTier=tier;
+  const inChars=JSON.stringify(conv).length;
+  try{const r=await sample(conv,opts);USE.spend(inChars+(r.text||'').length,(images||[]).length);return{text:r.text||''}}
+  catch(err){if(err&&err.code==='not_granted')brain=null;if(err&&err.code==='rate_limited'&&err.reason==='usage_limit')USE.limit();throw{code:err&&err.code,message:err&&err.message}}
+}}}
+/* v29 local brain, after OpenJarvis (local-first, cloud only when needed): any OpenAI-compatible
+   /v1/chat/completions server on his own laptop, streamed. */
+const LB={get(){try{return JSON.parse(localStorage.getItem('junior.localBrain')||'{}')}catch(e){return{}}},
+  set(v){try{localStorage.setItem('junior.localBrain',JSON.stringify(v))}catch(e){}}};
+const LOCAL_NOTE="\n\nYOU ARE RUNNING ON A LOCAL MODEL on Santhosh's laptop. Keep answers short, in plain spoken sentences. Start with one feeling cue like {happy} if you can. Use {remember: one short fact} only for lasting facts about him. Never invent numbers, names, dates or emails.";
+function localBrain(cfg){const base=String(cfg.url||'').trim().replace(/\/+$/,'').replace(/\/chat\/completions$/,'');
+  return{kind:'local',async ask(messages,{onText,signal}){
+    const h=messages.slice(-14);while(h.length&&h[0].role!=='user')h.shift();
+    const conv=[{role:'system',content:SYS+LOCAL_NOTE},...withContext(h)];
+    let r;try{r=await fetch(base+'/chat/completions',{method:'POST',signal,headers:Object.assign({'Content-Type':'application/json'},cfg.key?{Authorization:'Bearer '+cfg.key}:{}),
+      body:JSON.stringify(Object.assign({messages:conv,stream:true,temperature:.6},cfg.model?{model:cfg.model}:{}))})}
+    catch(e){throw{code:signal&&signal.aborted?'cancelled':'local_down'}}
+    if(!r.ok)throw{code:'local_http',message:String(r.status)};
+    let text='';
+    if(!/event-stream/i.test(r.headers.get('content-type')||'')||!r.body){const j=await r.json().catch(()=>null);text=(j&&j.choices&&j.choices[0]&&(j.choices[0].message||{}).content)||'';onText({text});return{text}}
+    const rd=r.body.getReader(),dec=new TextDecoder();let buf='';
+    try{for(;;){const {value,done}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});
+      let i;while((i=buf.indexOf('\n'))>=0){const line=buf.slice(0,i).trim();buf=buf.slice(i+1);if(!line.startsWith('data:'))continue;
+        const d=line.slice(5).trim();if(d==='[DONE]')continue;
+        try{const j=JSON.parse(d),c=j.choices&&j.choices[0];const t=c&&((c.delta&&c.delta.content)||(c.message&&c.message.content));if(t){text+=t;onText({text})}}catch(e){}}}}
+    catch(e){if(signal&&signal.aborted)throw{code:'cancelled'};throw{code:'local_down'}}
+    return{text}}}}
+function setLocalBrain(){if(ON_CLAUDE)return false;const c=LB.get();if(c.url){brain=localBrain(c);return true}brain=null;return false}
+/* voices: one list. Indian and British English voices from this device come first: they carry the accent, and
+   they let the mic stay open for a real back-and-forth (Claude's own voices cannot play while the mic is open). */
+const CLAUDE_VOICES=[['airy','Airy'],['buttery','Buttery'],['glassy','Glassy'],['rounded','Rounded']];
+const FEMALE=/female|heera|veena|neerja|swara|kalpana|ananya|zira|samantha|aria|jenny|sonia|libby|natasha|karen|moira|tessa|fiona|victoria|google uk english female|google us english/i;
+function voiceScore(v){return(/en[-_]IN/i.test(v.lang)?5:/en[-_]GB/i.test(v.lang)?4:/^en/i.test(v.lang)?1:0)+(FEMALE.test(v.name)?2:0)+(/natural|online|neural/i.test(v.name)?1.5:0)}
+let claudeVoiceOff=false;
+const niceName=v=>v.name.replace(/^(Microsoft|Google)\s+/,'').replace(/\s+-\s+English.*$/,'')+' ('+v.lang.replace('_','-')+')';
+function browserVoices(){if(!('speechSynthesis' in window))return[];return speechSynthesis.getVoices().filter(v=>/^en/i.test(v.lang)).sort((a,b)=>voiceScore(b)-voiceScore(a))}
+function fillVoices(){
+  const sel=$('voice'),vs=browserVoices(),saved=store.get('junior.voice2');sel.textContent='';
+  const grp=(label,items)=>{if(!items.length)return;const g=document.createElement('optgroup');g.label=label;
+    items.forEach(([v,l])=>{const o=document.createElement('option');o.value=v;o.textContent=l;g.append(o)});sel.append(g)};
+  const local=vs.filter(v=>/en[-_](IN|GB)/i.test(v.lang));
+  grp('Indian & British English (this device)',local.map(v=>['b:'+v.voiceURI,niceName(v)]));
+  grp('Claude voices',ttsC&&!claudeVoiceOff?CLAUDE_VOICES.map(([v,l])=>['c:'+v,'Claude · '+l]):[]);
+  grp('Other English (this device)',vs.filter(v=>!local.includes(v)).map(v=>['b:'+v.voiceURI,niceName(v)]));
+  grp('Off',[['off','Text only, no voice']]);
+  const vals=[...sel.options].map(o=>o.value);
+  sel.value=saved&&vals.includes(saved)?saved:vals[0];
+  refreshMode();
+}
+/* which voice speaks the next reply: 'browser' keeps the mic open (conversation mode), 'claude' needs a tap per turn */
+function voiceMode(){const v=$('voice').value||'';
+  if(v==='off')return'silent';
+  if(v.startsWith('c:'))return ttsC&&!claudeVoiceOff?'claude':'silent';
+  if(v.startsWith('b:')&&'speechSynthesis' in window)return'browser';
+  return ttsC&&!claudeVoiceOff?'claude':'silent'}
+const convoMode=()=>!!dict&&handsFree&&voiceMode()!=='claude';
+function refreshMode(){if(!ready||!dict)return;
+  $('hint').textContent=convoMode()?'Conversation mode: tap the mic once and just talk. She listens again after each answer. Tap the mic while she listens to pause.'
+    :'Tap the mic, tap Junior, or press Space for each turn. Pick an Indian or British voice in ⚙ for hands-free conversation.'}
+if('speechSynthesis' in window)speechSynthesis.addEventListener('voiceschanged',fillVoices);
+$('voice').addEventListener('change',()=>{store.set('junior.voice2',$('voice').value);refreshMode()});
+const CPS=13.5; // lip-sync characters per second at rate 1 (matches the animate() loop)
+// keep the mouth on the words actually being heard: shift the lip-sync clock to the reported char position
+function syncLips(charPos,extraMs){const rate=+$('rate').value||1;speakT0=performance.now()-charPos/(CPS*rate)*1000-(extraMs||0)}
+
+(async()=>{
+  const [dc,tc,sc]=await Promise.all([use('dictation'),use('tts'),use('sample')]);
+  dict=dc||(ON_CLAUDE?null:makeDictation());ttsC=tc;ready=true;
+  if(ttsC){ // Claude voice: lines carry their char offset in `id` ("L<offset>") so the mouth follows playback
+    ttsC.onState(({state})=>{if(voiceMode()==='claude')speaking=state==='speaking'});
+    ttsC.onLine(({id})=>{if(id&&id[0]==='L')syncLips(+id.slice(1))});
+    ttsC.onPosition(({ms,id})=>{if(id&&id[0]==='L')syncLips(+id.slice(1),ms)});
+    try{ttsC.setRate&&ttsC.setRate(+$('rate').value||1)}catch(e){}
+  }
+  fillVoices();
+  if(dict){
+    // the gate: words only count while she is listening. Anything the mic picks up while she thinks or speaks
+    // (her own voice from the speakers) is dropped, and so is a phrase that is mostly her own last words.
+    dict.onPartial(({text})=>{if(wakeCheck(text,false))return;if(!hearing())return;if(text&&isEcho(text)){partial='';return}partial=text;$('cap').textContent=(heard+' '+partial).replace(/\s+/g,' ').trim();hudInput($('cap').textContent,true);armSilence()});
+    dict.onFinal(({text})=>{if(wakeCheck(text,true))return;if(!hearing()||isEcho(text))return;heard=(heard+' '+text).replace(/\s+/g,' ').trim();partial='';$('cap').textContent=heard;hudInput(heard,true);armSilence();if(Math.random()<.5&&S==='listening')setGesture('nod')});
+    dict.onState(({state,reason})=>{
+      if(state==='starting'&&S==='listening')$('stxt').textContent='Opening the microphone…';
+      if(state==='listening'&&S==='listening')$('stxt').textContent='Listening… speak now';
+      if(state==='idle'&&S==='listening'){if(reason==='unavailable'||reason==='not_granted')dictOff(reason);
+        if(heard||partial)finishListening();else{clearTimeout(silT);setS('idle',MIC_MSG[reason]||null)}}});
+  }else $('hint').textContent=ON_CLAUDE?'Voice input is not offered in this view. It works in Chrome or Edge on claude.ai (in the desktop app, only the main window). You can type below the conversation.':'Voice input needs Chrome or Edge. You can type below the conversation.';
+  let msg=null;
+  if(sc)brain=claudeBrain(sc);
+  else if(ON_CLAUDE)msg='Claude access is off for this page. Allow it in the page permissions';
+  else if(setLocalBrain())msg='Local brain connected. Tap the mic or type';
+  else msg='Open me on claude.ai, or set a Local brain in Settings (OpenJarvis or Ollama on your laptop)';
+  sampleFn=sc;if(!sc||!ON_CLAUDE){$('camBtn').disabled=true;$('webBtn').disabled=true}
+  if(sc){const lim=await sc.limits().catch(()=>null);if(lim&&lim.images){$('photo').hidden=false;$('pick').accept=(lim.images.mediaTypes||['image/png','image/jpeg','image/webp','image/gif']).join(',');maxImgs=lim.images.maxCount||1}}
+  setS('idle',msg);refreshMode();
+})();
+const hearing=()=>S==='listening'&&performance.now()>=echoUntil;
+function dictOff(reason){if(reason==='not_granted'){$('perms').hidden=false;return}dict=null;$('hint').textContent=reason==='not_granted'?'Voice input is off for this page. You can type below the conversation.':'Voice input is not available here. You can type below the conversation.'}
+function armSilence(){clearTimeout(silT);silT=setTimeout(finishListening,1700)}
+/* echo guard: the mic can hear Junior's own voice from the speakers. Ignore sound right after her voice is cut,
+   and drop any phrase that is mostly her own last words. */
+let echoUntil=0,lastSaid=[];
+const words=t=>(t.toLowerCase().match(/[a-z0-9']+/g)||[]);
+function isEcho(text){
+  if(performance.now()<echoUntil)return true;
+  const w=words(text);if(w.length<2||!lastSaid.length)return false;
+  const said=new Set(lastSaid);let hit=0;w.forEach(x=>{if(said.has(x))hit++});
+  return hit/w.length>=.75&&w.length<=lastSaid.length+3;
+}
+const MIC_MSG={no_gesture:'Your turn. Tap the mic or press Space',not_granted:'The microphone is blocked for this page. Use Open permissions, or type below',
+  dismissed:'You closed the microphone question. Tap the mic to try again',unavailable:'Voice input is not available for your account or language here. You can type below',
+  rate_limited:'The microphone is busy. Try again in a moment',upstream_error:'The microphone or speech service failed. Try again',
+  hidden:'Listening stopped because the page was hidden. Tap the mic again',viewer_stopped:'Stopped. Tap the mic when you are ready',time_limit:'Listening timed out. Tap the mic again',stopped:null,ended:null};
+// must run straight from a click or key press: Claude dictation only starts from the viewer's own gesture,
+// so start() is the FIRST thing called, before anything else touches the platform
+function startListening(fromGesture){
+  if(!ready){setS('idle','Still waking up. Tap the mic again in a moment');return}
+  if(!dict){$('typed').focus();setS('idle',ON_CLAUDE?'Voice input is not offered in this view. Type below the conversation':'Voice input needs Chrome or Edge. Type below');return}
+  const wasTalking=speaking||S==='speaking';stopSpeaking();
+  // conversation mode: the mic is already open, so just open the gate (after her voice has died away)
+  if(dict.active&&dict.active()&&voiceMode()!=='claude'){
+    echoUntil=performance.now()+(wasTalking?700:120);heard='';partial='';$('cap').textContent='';$('perms').hidden=true;
+    setS('listening','Listening… speak now');setMood('relaxed','none');hudInput('',true);hud('pIn','live','listening');return}
+  echoUntil=wasTalking?performance.now()+800:0;
+  let started;try{started=dict.start()}catch(err){started=Promise.reject({code:'upstream_error'})}
+heard='';partial='';$('cap').textContent='';$('perms').hidden=true;
+  setS('listening');setMood('relaxed','none');
+  started.then(()=>{if(S==='listening'){$('stxt').textContent='Listening… speak now';hudInput('',true);hud('pIn','live','listening')}}).catch(e=>{const c=(e&&e.code)||'upstream_error';if(c==='no_gesture')hud('pIn','done','your turn');else{lastMicErr=c;hud('pIn','done','mic: '+c.replace('_',' '))}
+    if(c==='not_granted'){$('perms').hidden=false}
+    if(c==='unavailable')dictOff(c);
+    if(S==='listening')setS('idle',MIC_MSG[c]!==undefined?MIC_MSG[c]:'Could not start listening ('+c+'). Tap the mic to try again')});
+}
+async function finishListening(){
+  clearTimeout(silT);if(S!=='listening')return;setS('thinking');
+  // Claude's voice cannot play while the mic is open, so close it; with a device voice it stays open (gated)
+  if(dict&&!convoMode()){try{await dict.stop()}catch(e){}}
+  const q=(heard+' '+partial).replace(/\s+/g,' ').trim();heard='';partial='';$('cap').textContent='';
+  if(!q){setS('idle','I did not catch that. Tap the mic and try again');setGesture('none');return}
+  think(q);
+}
+/* v21: Claude usage dials. A page can't read claude.ai's usage meter, so the % comes from what Santhosh copies
+   from Settings > Usage (each reading is timed and dims once it is out of date), plus Junior's own spend counted here. */
+const USE={k:'junior.usage',d:null,
+  load(){if(this.d)return this.d;let d=null;try{d=JSON.parse(localStorage.getItem(this.k)||'null')}catch(e){}this.d=d||{};return this.d},
+  save(){try{localStorage.setItem(this.k,JSON.stringify(this.d))}catch(e){}},
+  spend(chars,imgs){const d=this.load(),now=Date.now(),t=Math.round(chars/4)+(imgs||0)*1600;
+    if(!d.sw||now-d.sw>5*36e5){d.sw=now;d.st=0}if(!d.ww||now-d.ww>7*864e5){d.ww=now;d.wt=0}
+    d.st+=t;d.wt+=t;this.save();this.draw()},
+  set(s,w){const d=this.load(),now=Date.now();if(s!==null)d.s={p:s,at:now};if(w!==null)d.w={p:w,at:now};this.save();this.draw()},
+  limit(){const d=this.load();d.s={p:100,at:Date.now(),lim:1};this.save();this.draw()},
+  draw(){const d=this.load(),now=Date.now(),fmt=n=>n>=1000?(n/1000).toFixed(n>=1e4?0:1)+'k':String(n||0);
+    const ring=(id,r,rd,maxAge)=>{const a=$(id),C=2*Math.PI*r;a.style.strokeDasharray=C;const ok=rd&&rd.p!=null;const p=ok?Math.max(0,Math.min(100,rd.p)):0;
+      a.style.strokeDashoffset=C*(1-p/100);a.classList.toggle('hi',p>=75&&p<95);a.classList.toggle('full',p>=95);a.classList.toggle('stale',!ok||now-rd.at>maxAge);return ok?Math.round(p)+'%':'–'};
+    const s=ring('arcS',35,d.s,5*36e5),w=ring('arcW',50,d.w,7*864e5);ring('mS',12,d.s,5*36e5);ring('mW',19,d.w,7*864e5);$('mTxt').textContent=s==='–'?'–':s;
+    $('dS').textContent=s;$('dS2').textContent=s;$('dW').textContent=w;$('tUse').textContent=d.s||d.w?'S '+s+' · W '+w:'tap to update';
+    const t=d.s&&d.w?Math.max(d.s.at,d.w.at):(d.s||d.w||{}).at;
+    $('uSrc').textContent=d.s&&d.s.lim?'Claude says the usage limit is reached':t?'From claude.ai at '+new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+(now-t>5*36e5?' (old)':''):'Not read yet. Tap the dial.';
+    $('uTok').textContent=d.st||d.wt?'Junior used about '+fmt(d.st)+' tokens this session, '+fmt(d.wt)+' this week (estimate)':''}};
+const ERR={local_down:"I can't reach my local brain. Check that OpenJarvis or Ollama is running and the URL in Settings is right.",local_http:"My local brain answered with an error. Check the model name in Settings.",cancelled:'Seri, stopped. Ask me again whenever you like.',images_unavailable:"I can't see pictures in this view, sorry. Tell me what's in it instead.",image_rejected:"I couldn't open that picture. Try a PNG or JPEG.",rate_limited:"I'm being rate limited. Give me a minute and ask again.",not_granted:"Claude access is turned off for this page. Turn it on in the page's permissions.",no_key:"My server has no API key yet, so I can't think. Please add it to the dot env file.",auth:"My API key was rejected. Please check it on the server.",network:"I can't reach Claude right now. Please check the internet connection.",refusal:"I'm sorry, I can't help with that one."};
+/* ---------- HUD: the panels show her mind at work ---------- */
+const PANELS=['pIn','pPlan','pOut','pLearn'];
+function hud(id,state,tag){const el=$(id);if(!el)return;el.classList.toggle('live',state==='live');el.classList.toggle('done',state==='done');
+  if(tag!==undefined){const t=el.querySelector('.tag');if(t)t.textContent=tag}
+  const tb=document.querySelector('.tabs [data-p="'+id+'"]');if(tb)tb.classList.toggle('live',state==='live');
+  if(state==='live'&&matchMedia('(max-width:900px)').matches)pickPanel(id)}
+function pickPanel(id){PANELS.forEach(p=>$(p).classList.toggle('pick',p===id));document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p===id))}
+pickPanel('pOut');
+function hudInput(text,live){$('hIn').textContent=text||'';if(!text){const sp=document.createElement('span');sp.className='dim';sp.textContent=live?'Listening…':'What you say or type lands here.';$('hIn').append(sp)}}
+function list(el,items,cls){el.textContent='';items.forEach(x=>{const li=document.createElement(cls==='chip'?'span':'li');if(cls)li.className=cls;li.textContent=x;el.append(li)})}
+function hudFix(items){const F=$('hFix');if(!items.length)return false;F.textContent='';
+  items.forEach(line=>{const box=document.createElement('div');
+    const m=line.match(/^said:\s*(.*?)\s*\|\s*better:\s*(.*?)(?:\s*\|\s*tip:\s*(.*))?$/i);
+    if(m){const a=document.createElement('div');a.className='fix-was';a.textContent=m[1];const b=document.createElement('div');b.className='fix-now';b.textContent=m[2];box.append(a,b);
+      if(m[3]){const c=document.createElement('div');c.className='fix-tip';c.textContent=m[3];box.append(c)}}
+    else{const c=document.createElement('div');c.className=/^junior:/i.test(line)?'fix-now':'fix-tip';c.textContent=line;box.append(c)}
+    F.append(box)});return true}
+function addLogReply(text,shows,label){const [p,s,d]=addMsg('assistant',text);s.textContent=label||'Junior';shows.forEach(t=>{const pre=document.createElement('pre');pre.textContent=t;d.append(pre)})}
+/* v29 morning brief, after OpenJarvis morning_digest: fixed sections, each grounded only in what she really knows */
+const BRIEF_RE=/^(junior[\s,]*)?(good morning|morning brief|morning digest|daily brief|today'?s brief)\b/i;
+function briefPrompt(){const d=new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  return 'MORNING BRIEF for '+d+'. Give me my morning brief now, spoken in under 90 seconds, warm and to the point. '+
+  'Use ONLY what you remember and what is in this conversation. Never invent meetings, numbers, vendors or emails. Skip any section with nothing real in it. Sections in this order: '+
+  '1. GREETING with the day and date. 2. OPEN WORK: pending tasks, promises and follow-ups you remember, most urgent first. '+
+  '3. TODAY\'S FOCUS: the top 3 things to close today. 4. ACTION LIST on the board as a table with columns Who, What, By when. '+
+  '5. One short line to start the day. If nothing pending is known, say so honestly and ask what today\'s priorities are.'}
+async function think(q,imgs,label){
+  imgs=imgs||[];
+  if(!label&&!imgs.length&&BRIEF_RE.test(String(q||'').trim())){label=q;q=briefPrompt()}const said0=label||q;
+  if(imgs.length)q=(q||'What do you see in this?')+' ['+(imgs.length===1?'He showed you a picture with this message.':'He showed you '+imgs.length+' pictures with this message.')+']';
+  addMsg('user',said0+(imgs.length?'  📷 '+imgs.length:''));history.push({role:'user',content:q,show:label});setS('thinking');askCtl=new AbortController();
+  camTurn=false;if(eye.on&&!$('photo').hidden&&imgs.length<maxImgs){const f=await grabFrame();if(f){imgs=[...imgs,f];camTurn=true}}
+  turnMode=false;app.classList.add('focus');usePop(false);document.querySelectorAll('.hud.left .panel.peek').forEach(p=>p.classList.remove('peek'));pickPanel('pOut');hudInput(label||q);hud('pIn','done','received');hud('pPlan','live','analysing…');hud('pOut','',  'waiting');
+  list($('hPlan'),['Reading what you said…'],'dim');$('hRef').textContent='';
+  $('hOut').textContent='';$('wordsBox').hidden=true;$('wordsBox').open=false;wordsAuto=false;renderBoard([]);$('cap').textContent='';
+  let tipLines=[],notes=[];
+  let raw='',ok=false,fed=0,kBoard='[]',nPlan=-1,nRef=-1,kPlan='',kRef='',outLive=false;
+  cueQ=[];cueFired=0;
+  const sp=speaker();
+  // speak each finished sentence of the SPOKEN text as soon as it arrives; cues ride along by position
+  const feed=(speech,final)=>{
+    const rest=speech.slice(fed);let cut=final?rest.length:0;
+    if(!final){const re=/[.!?:](?=\s)|\n/g;let m;while((m=re.exec(rest)))if(m.index+1>=24)cut=m.index+1}
+    if(cut>0){const piece=rest.slice(0,cut);fed+=cut;if(piece.trim())sp.push(piece);else sp.skip(piece)}
+  };
+  const render=(d)=>{
+    if(d.plan.length&&d.plan.join('\n')!==kPlan){kPlan=d.plan.join('\n');nPlan=d.plan.length;list($('hPlan'),d.plan);hud('pPlan','live','planning')}
+    if(d.ref.length&&d.ref.join('\n')!==kRef){kRef=d.ref.join('\n');nRef=d.ref.length;list($('hRef'),d.ref.map(r=>'↳ '+r),'chip');hud('pPlan','live','referring')}
+    const said=d.speech.replace(/\s+/g,' ').trim();
+    if(said&&!outLive){outLive=true;hud('pPlan','done',nPlan>0||nRef>0?'done':'quick reply');if(nPlan<0)list($('hPlan'),['Answering directly'],'dim');hud('pOut','live','speaking')}
+    $('hOut').textContent=said;$('wordsBox').hidden=!said;if(said)$('bHint').hidden=true;
+    // v20: with nothing to show on the board, her words open by themselves (so a text-only reply is never hidden); a chart or flow folds them away again
+    if(said&&!d.blocks.length&&!$('wordsBox').open){$('wordsBox').open=true;wordsAuto=true}else if(d.blocks.length&&wordsAuto){$('wordsBox').open=false;wordsAuto=false}
+    if(d.mode&&(!turnMode||d.mode!==curMode))setMode(d.mode);
+    const kb=JSON.stringify(d.blocks);if(kb!==kBoard){kBoard=kb;renderBoard(d.blocks);if(d.blocks.length)hud('pOut','live','on board')}
+    if(d.building)hud('pOut','live','building a page…');
+    tipLines=d.fix;
+    const pOut=$('pOut').querySelector('.body');if(!d.blocks.length)pOut.scrollTop=pOut.scrollHeight;
+  };
+  let errMsg='';
+  try{
+    if(!brain)throw{code:ON_CLAUDE?'not_granted':'no_claude'};
+    const r=await brain.ask(history.slice(-30),{images:imgs,signal:askCtl.signal,onText:({text})=>{raw=text;const d=digest(text,false);
+      cueQ=d.cues;if(!speaking&&S==='thinking')fireCues(0); // the opening feeling shows while she is still thinking
+      render(d);feed(d.speech,false)}});
+    raw=(r.text||raw||'').trim();
+    const d=digest(raw,true);cueQ=d.cues;render(d);ok=!!(d.speech.trim()||d.blocks.length);
+    if(ok){if(!cueQ.length)setMood('neutral','explain');feed(d.speech.replace(/\s+$/,''),true);
+      if(!d.speech.trim())sp.push('I have put it on the screen for you.');
+      notes=memory.apply(d.memo);
+      addLogReply(d.speech.replace(/\s+/g,' ').trim(),d.shows,'Junior')}
+  }catch(err){errMsg=ERR[err&&err.code]||(err&&err.code==='no_claude'?"I think only with your Claude account. Open me on claude.ai.":"Sorry, something went wrong while thinking. Please try again.")}
+  if(!ok){const ans=errMsg||'Hmm, I lost my words there. Could you say that again?';if(errMsg&&!/stopped/.test(errMsg))setMode('alert');sp.cancel();cueQ=[];cueFired=0;setMood('sad','shrug');
+    $('hOut').textContent=ans;$('wordsBox').hidden=false;$('wordsBox').open=true;$('bHint').hidden=true;hud('pPlan','done','stopped');hud('pOut','live','problem');addLogReply(ans,[],'Junior · problem');
+    const sp2=speaker();sp2.push(ans);history.pop();await sp2.end();app.classList.remove('focus');hud('pOut','done');listenAgain();return}
+  history.push({role:'assistant',content:slimApps(raw)});talk.save();
+  lastSaid=words(digest(raw,true).speech).slice(-60);
+  await sp.end();
+  fireCues(Infinity);
+  app.classList.remove('focus');hud('pOut','done','done');
+  // v21: learning and the English tip appear only now, after the answer is on screen
+  const tip=hudFix(tipLines);$('hFix').hidden=!tip;if(notes.length)renderMemory(notes);
+  if(tip||notes.length){const L=$('pLearn');L.hidden=false;L.classList.remove('fold');L.querySelector('h3').setAttribute('aria-expanded','true');
+    const tb=document.querySelector('.tabs [data-p="pLearn"]');if(tb)tb.hidden=false;
+    hud('pLearn','live',notes.length?'learnt '+notes.length:'new tip');setTimeout(()=>{if($('pLearn').classList.contains('live'))hud('pLearn','done')},6000)}
+  listenAgain();
+}
+/* v29 wake word: in hands-free with a device voice the mic stays open. After a reply she listens for a
+   follow-up for 8 seconds; then she goes on standby and only wakes when she hears her name. "Stop" cuts her off. */
+let wakeOn=(()=>{try{return localStorage.getItem('junior.wake')!=='0'}catch(e){return true}})(),followT=0;
+const WAKE_RE=/\b(junior|juniors|junio|joonior|junia)\b[\s,.!?]*/i,
+  STOP_RE=/^\s*(junior[\s,]*)?(stop|stop it|stop talking|stop please|please stop|quiet|be quiet|cancel|enough)[\s.!]*$/i;
+const standby=()=>wakeOn&&handsFree&&!!dict&&!!dict.active&&dict.active()&&voiceMode()!=='claude';
+function armFollow(){clearTimeout(followT);if(!standby())return;
+  followT=setTimeout(()=>{if(S==='listening'&&!heard&&!partial&&standby()){clearTimeout(silT);setS('idle','Standby. Say "Junior…" to wake me');setGesture('none');hud('pIn','done','standby')}},8000)}
+function wakeCheck(text,final){ // true = this phrase was handled here
+  if(!standby())return false;text=String(text||'').trim();
+  if(S==='speaking'||speaking){if(final&&STOP_RE.test(text)){startListening(false);hud('pIn','done','stopped');return true}return false}
+  if(S!=='idle')return false;
+  if(!final)return true; // standby: ignore half-heard words
+  const m=WAKE_RE.exec(text);if(!m)return true;
+  const rest=text.slice(m.index+m[0].length).trim();
+  if(rest.split(/\s+/).length>=2){setGesture('nod');think(rest)}else{startListening(false);setGesture('nod');armFollow()}
+  return true}
+function listenAgain(){
+  if(!handsFree||!dict||S!=='idle')return;
+  if(dict.active&&dict.active()&&voiceMode()!=='claude'){startListening(false);echoUntil=performance.now()+700;armFollow();return}
+  if(dict.kind==='web'){setTimeout(()=>{if(S==='idle')startListening(false)},600);return}
+  setS('idle','Your turn. Tap the mic, tap Junior, or press Space');hud('pIn','done','your turn');
+}
+function splitSpeech(text,max){ // short chunks: Chrome cuts off long utterances; Claude voice lines max 2000 chars
+  max=max||160;const parts=text.match(/[^.!?;]+[.!?;]*\s*/g)||[text];const out=[];
+  parts.forEach(p=>{if(out.length&&(out[out.length-1]+p).length<max)out[out.length-1]+=p;else out.push(p)});
+  return out.filter(p=>p.trim()).map(p=>p.slice(0,1990));
+}
+/* speaker: one reply's speech. push() pieces as they arrive, end() resolves when all are spoken. */
+function speaker(){
+  stopSpeaking();const token=++sayToken;speakText='';
+  const live=()=>token===sayToken;
+  const mode=voiceMode();
+  let pending=0,ended=false,finished=false,resolveEnd,fakeUntil=0,guard=null,reading=false,queued='',queuedAt=0;
+  const endP=new Promise(r=>resolveEnd=r);
+  const finish=()=>{if(finished)return;finished=true;clearTimeout(guard);
+    if(live()){speaking=false;if(S==='speaking')setS('idle');setTimeout(()=>{if(S==='idle')setMood(emotion==='sad'?'neutral':emotion,'none')},600)}
+    resolveEnd()};
+  const check=()=>{if(ended&&pending<=0)finish()};
+  const settle=()=>{pending--;check()};
+  // safety net if the engine never reports the end
+  const arm=()=>{clearTimeout(guard);guard=setTimeout(()=>{if(live())stopSpeaking();finish()},8000+speakText.length*120/(+$('rate').value||1))};
+  const silent=text=>{pending++;speaking=true;const now=performance.now();if(fakeUntil<now){fakeUntil=now;speakT0=now}
+    fakeUntil+=text.length*70;setTimeout(settle,fakeUntil-now)};
+  // Claude voice: the first piece starts a reading, later pieces are added to it in one go (starts are paced)
+  const claudeSay=(text,base,first,retried)=>{pending++;
+    const lines=[];let off=base;splitSpeech(text,1500).forEach(c=>{lines.push({text:c,id:'L'+off});off+=c.length});
+    const opts={voice:$('voice').value.slice(2),rate:+$('rate').value||1,language:'en-GB'};
+    (first?ttsC.speak(lines,opts):ttsC.add(lines,opts)).then(settle,err=>{const c=err&&err.code;
+      if(c==='busy'&&!retried&&live()){setTimeout(()=>{settle();if(live())claudeSay(text,base,first,true)},700);return}
+      if(c==='not_granted'){claudeVoiceOff=true;fillVoices();$('voice').value='off'}
+      if(c==='no_gesture'&&live())setS('speaking','Tap anywhere on the page so I can speak');
+      if(live()&&c!=='stopped'){silent(text)} // keep the mouth moving with the text on screen
+      settle()})};
+  return{
+    push(text){if(!live()||finished)return;
+      if(S!=='speaking')setS('speaking');
+      const base0=speakText.length;speakText+=text;arm();
+      if(mode==='silent')return silent(text);
+      if(mode==='claude'){if(!ttsC)return silent(text);
+        if(!reading){reading=true;speaking=true;speakT0=performance.now();claudeSay(text,base0,true)}
+        else{if(!queued)queuedAt=base0;queued+=text;
+          if(queued.length>=320){const q=queued;queued='';claudeSay(q,queuedAt,false)}} // long answers: hand over a paragraph at a time
+        return}
+      const voice=speechSynthesis.getVoices().find(v=>'b:'+v.voiceURI===$('voice').value);
+      let off=base0;
+      splitSpeech(text).forEach(c=>{const base=off;off+=c.length;pending++;
+        const u=new SpeechSynthesisUtterance(c);
+        u.rate=(+$('rate').value||1)*.96;u.pitch=1.08;if(voice){u.voice=voice;u.lang=voice.lang}else u.lang='en-GB';
+        u.onstart=()=>{if(!live())return;speaking=true;syncLips(base)};
+        u.onboundary=ev=>{if(live()&&ev.name==='word')syncLips(base+ev.charIndex)};
+        u.onend=()=>{if(live()&&pending===1)speaking=false;settle()};u.onerror=settle;
+        try{speechSynthesis.speak(u)}catch(err){settle()}})},
+    skip(text){if(live())speakText+=text},
+    end(){if(queued&&live()&&!finished){const q=queued;queued='';if(ttsC&&mode==='claude')claudeSay(q,queuedAt,false);else silent(q)}
+      ended=true;check();return endP},
+    cancel(){if(live())stopSpeaking();finish()}
+  };
+}
+function stopSpeaking(){sayToken++;try{ttsC&&ttsC.stop().catch(()=>{})}catch(e){}try{speechSynthesis.cancel()}catch(e){}speaking=false}
+
+$('mic').addEventListener('click',()=>{
+  if(S==='listening'){if(heard||partial){finishListening();return}
+    clearTimeout(silT);try{dict&&dict.stop().catch(()=>{})}catch(e){}setS('idle','Paused. Tap the mic when you want to talk');hud('pIn','done','paused');return}
+  if(S==='thinking'){askCtl&&askCtl.abort();return}startListening(true)});
+/* tap Junior herself to talk (a drag still walks around her) */
+{let down=null;canvas.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY]});
+ canvas.addEventListener('pointerup',e=>{if(!down)return;const moved=Math.hypot(e.clientX-down[0],e.clientY-down[1]);down=null;
+   if(moved<6&&dict&&(S==='idle'||S==='speaking'))$('mic').click()})}
+$('rate').addEventListener('change',()=>{try{ttsC&&ttsC.setRate&&ttsC.setRate(+$('rate').value||1)}catch(e){}});
+// v23: Space talks only when nothing else wants it (a focused fold header, 'Her words' or a link keeps its own Space)
+addEventListener('keydown',e=>{const a=document.activeElement,tg=a.tagName;if(e.code==='Space'&&!e.defaultPrevented&&!['INPUT','SELECT','BUTTON','TEXTAREA','SUMMARY','A'].includes(tg)&&a.getAttribute('role')!=='button'&&!a.isContentEditable){e.preventDefault();$('mic').click()}});
+$('typebar').addEventListener('submit',e=>{e.preventDefault();const v=$('typed').value.trim();if((!v&&!picsQ.length)||S==='thinking')return;$('typed').value='';const imgs=takePics();
+  if(S==='listening'){clearTimeout(silT);heard='';partial='';$('cap').textContent='';if(!convoMode()){try{dict&&dict.stop().catch(()=>{})}catch(err){}}}
+  stopSpeaking();think(v,imgs)});
+/* pictures for Claude to look at: picked with the camera button or pasted into the type box */
+function renderPics(){const P=$('pics');P.textContent='';P.hidden=!picsQ.length;
+  picsQ.forEach((f,i)=>{const d=document.createElement('div');d.className='pic';const im=document.createElement('img');im.alt='Picture '+(i+1);im.src=URL.createObjectURL(f);im.onload=()=>URL.revokeObjectURL(im.src);
+    const x=document.createElement('button');x.type='button';x.textContent='×';x.setAttribute('aria-label','Remove picture '+(i+1));x.onclick=()=>{picsQ.splice(i,1);renderPics()};d.append(im,x);P.append(d)});
+  $('typed').placeholder=picsQ.length?'Ask about the picture, then Send':'Type to Junior, or tap the mic'}
+function addPics(files){if($('photo').hidden)return;for(const f of files){if(!/^image\//.test(f.type))continue;if(picsQ.length>=maxImgs)picsQ.shift();picsQ.push(f)}renderPics();$('typed').focus()}
+function takePics(){const p=picsQ;picsQ=[];renderPics();return p}
+$('photo').addEventListener('click',()=>$('pick').click());
+$('pick').addEventListener('change',()=>{addPics([...$('pick').files]);$('pick').value=''});
+$('typed').addEventListener('paste',e=>{const fs=[...(e.clipboardData&&e.clipboardData.files||[])];if(fs.length){e.preventDefault();addPics(fs)}});
+/* ---------- eyes: the viewer's camera (opt-in) ---------- */
+let camFallback=false;const eye={on:false,stream:null,timer:null,mirror:false,busy:false};
+async function camStart(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){camFallbackOn('Live camera is not offered in this view.');return}
+  try{eye.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:480}},audio:false})}
+  catch(e){camFallbackOn('claude.ai does not let this page open a live camera yet.');return}
+  $('camVid').srcObject=eye.stream;eye.on=true;$('camPip').hidden=false;setCamBtn();
+  clearInterval(eye.timer);eye.timer=setInterval(mirrorMood,20000);setTimeout(mirrorMood,2500);
+}
+function camStop(){eye.on=false;clearInterval(eye.timer);try{eye.stream&&eye.stream.getTracks().forEach(t=>t.stop())}catch(e){}eye.stream=null;$('camVid').srcObject=null;$('camPip').hidden=true;setCamBtn()}
+function setCamBtn(){$('camBtn').setAttribute('aria-pressed',eye.on);$('camBtn').textContent=eye.on?'Camera on':'Camera off'}
+function camFallbackOn(t){camFallback=true;$('camBtn').textContent='Take a selfie';camNote(t+' Tap Take a selfie: on a phone it opens your front camera, on a computer pick a photo. Junior then reads your mood from it with your next message.')}
+function camNote(t){$('eyeNote').textContent=t;$('hint').textContent=t}
+async function grabFrame(){const v=$('camVid');if(!eye.on||!v.videoWidth)return null;const w=512,h=Math.round(v.videoHeight/v.videoWidth*w);
+  const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d');g.translate(w,0);g.scale(-1,1);g.drawImage(v,0,0,w,h);
+  return new Promise(r=>c.toBlob(b=>r(b),'image/jpeg',.82))}
+/* while idle, a quick look every 20 s lets her face follow yours (small, quick-tier call; no words) */
+async function mirrorMood(){
+  if(!eye.on||!eye.mirror||eye.busy||!sampleFn||S!=='idle'||speaking||document.hidden)return;
+  const f=await grabFrame();if(!f)return;eye.busy=true;
+  try{const r=await sampleFn.json('Look at this webcam frame of the person talking to you. Judge only their facial expression. Answer JSON: {"mood":"happy|sad|angry|surprised|relaxed|neutral","note":"at most 6 words, e.g. smiling, looks tired"}',{images:[f],modelTier:'quick',cache:false});
+    const m=r&&String(r.mood||'').toLowerCase();if(EMO.includes(m)&&S==='idle'&&!speaking){
+      const mine=m==='angry'?'sad':m==='sad'?'sad':m==='surprised'?'surprised':m==='happy'?'happy':'relaxed';setMood(mine,undefined,m==='neutral'?.3:.6);
+      $('camMood').textContent='You seem '+(String(r.note||m).slice(0,40))}}
+  catch(e){if(e&&e.code==='not_granted'){eye.mirror=false;setMirrorBtn()}}
+  finally{eye.busy=false}}
+function setMirrorBtn(){$('moodBtn').setAttribute('aria-pressed',eye.mirror);$('moodBtn').textContent=eye.mirror?'Mirror my mood on':'Mirror my mood off'}
+$('camBtn').addEventListener('click',()=>{if(camFallback){$('snap').click();return}eye.on?camStop():camStart()});
+$('snap').addEventListener('change',()=>{const fs=[...$('snap').files];$('snap').value='';if(!fs.length)return;openSettings(false);addPics(fs);$('typed').placeholder='Ask her anything: she will see your selfie and your mood'});
+$('camOff').addEventListener('click',camStop);
+$('moodBtn').addEventListener('click',()=>{eye.mirror=!eye.mirror;setMirrorBtn()});
+/* ---------- v28: his claude.ai connectors (Drive, Gmail, Calendar, Docs, Sheets, Slides, Zoom, Spotify, Canva, Indeed).
+   All off until he switches one on. Calls run with his own sign-in through the page's mcp capability; tokens never reach the page.
+   Reading tools run straight away; tools that create something wait for his tap on the Allow card. Nothing sends or deletes. ---------- */
+var conn={
+  list:[
+    {s:'Google Drive',k:'drive',ico:'📁',what:'find and read your Drive files; save her pages and notes to Drive',read:['search_files','list_recent_files','read_file_content','get_file_metadata'],write:['create_file']},
+    {s:'Gmail',k:'gmail',ico:'✉️',what:'search and read your mail; make drafts (never sends)',read:['search_threads','get_thread'],write:['create_draft']},
+    {s:'Google Calendar',k:'cal',ico:'📅',what:'see your diary, find free time, add events',read:['list_events','search_events','suggest_time'],write:['create_event']},
+    {s:'Google Docs',k:'docs',ico:'📄',what:'read a Google Doc',read:['read_doc']},
+    {s:'Google Sheets',k:'sheets',ico:'📊',what:'read your spreadsheets',read:['get_spreadsheet','get_values']},
+    {s:'Google Slides',k:'slides',ico:'🎞️',what:'read your presentations',read:['read_presentation']},
+    {s:'Zoom for Claude',k:'zoom',ico:'🎥',what:'find meetings, summaries and recordings',read:['search_meetings','get_meeting_assets']},
+    {s:'Spotify',k:'spotify',ico:'🎵',what:'search music, see what is playing',read:['search','get_currently_playing']},
+    {s:'Canva',k:'canva',ico:'🎨',what:'find your Canva designs',read:['search-designs']},
+    {s:'Indeed',k:'indeed',ico:'💼',what:'search jobs',read:['search_jobs','get_job_details']}],
+  live:new Set(),made:{},state:{},mcp:null,
+  WRITE:{create_file:'save a new file to your Drive',create_draft:'make a Gmail draft (it will NOT be sent)',create_event:'add an event to your calendar'},
+  saved(){try{return JSON.parse(store.get('junior.conn')||'[]')}catch(e){return[]}},
+  keep(){store.set('junior.conn',JSON.stringify([...this.live]))},
+  find(s){return this.list.find(c=>c.s===s)},
+  isOn(s){return this.live.has(s)},
+  tools(){const out=[];this.live.forEach(s=>(this.made[s]||[]).forEach(t=>out.push(t)));return out},
+  context(){if(!this.live.size)return 'No connectors are on (he can switch them on with the gear, under Connectors).\n';
+    return 'Connectors ON, with his own sign-in: '+[...this.live].map(s=>s+' ('+(this.made[s]||[]).map(t=>t.name).join(', ')+')').join('; ')+'. Tools that create something wait for his tap on Allow.\n'},
+  async on(c,fromClick){
+    this.state[c.s]='wait';this.render();
+    const mcp=this.mcp||(this.mcp=await use('mcp'));
+    if(!mcp){this.state[c.s]='bad:Open Junior on claude.ai to use connectors';this.render();return false}
+    if(fromClick)try{const pm=await use('permissions');if(pm)await pm.request(['mcp:'+c.s])}catch(e){}
+    const tools=[];let why='';
+    for(const [t,w] of [...c.read.map(t=>[t,false]),...(c.write||[]).map(t=>[t,true])]){
+      try{const d=await withTimeout(mcp.describeTool(c.s,t),12000);tools.push(this.tool(mcp,c,t,w,d||{}))}
+      catch(e){const code=e&&e.code;if(code==='server_not_connected'||code==='needs_reauth'){why=code==='needs_reauth'?'sign in again on claude.ai':'not connected';break}why=why||'did not answer'}}
+    if(!tools.length||why==='not connected'||why==='sign in again on claude.ai'){this.live.delete(c.s);delete this.made[c.s];this.state[c.s]='bad:'+(why||'did not answer');this.keep();this.render();return false}
+    this.made[c.s]=tools;this.live.add(c.s);this.state[c.s]='on';this.keep();this.render();return true},
+  off(c){this.live.delete(c.s);delete this.made[c.s];this.state[c.s]='';this.keep();this.render()},
+  tool(mcp,c,t,isWrite,d){const self=this;const name=(c.k+'_'+t).replace(/[^A-Za-z0-9_-]/g,'_').slice(0,64);
+    return{name,description:('['+c.s+(isWrite?', needs his tap on Allow':'')+'] '+(d.description||t)).slice(0,1000),
+      inputSchema:d.inputSchema&&d.inputSchema.type==='object'?d.inputSchema:{type:'object'},
+      async execute(input,ctx){input=input||{};const signal=ctx&&ctx.signal;
+        if(isWrite){const ok=await askAllow(c,t,input,signal);if(!ok)return 'Santhosh did not allow this ('+t+'). Nothing was changed. Do not try again unless he asks.'}
+        hud('pPlan','live',c.ico+' '+c.s+'…');const ch=document.createElement('span');ch.className='chip';
+        const q=input.query||input.q||input.title||input.summary||input.subject||input.fileId||input.documentId||input.spreadsheetId||'';ch.textContent='↳ '+c.s+': '+t.replace(/[_-]/g,' ')+(q?' · '+String(q).slice(0,60):'');$('hRef').append(ch);
+        let r;try{r=await mcp.callTool(c.s,t,input,{signal})}
+        catch(e){const code=e&&e.code;if(code==='server_not_connected'||code==='needs_reauth'){self.state[c.s]='bad:'+(code==='needs_reauth'?'sign in again on claude.ai':'not connected');self.off(c);self.state[c.s]='bad:not connected';self.render()}
+          throw new Error(c.s+' refused '+t+': '+((e&&(e.message||e.code))||'error'))}
+        if(isWrite){$('askBox').hidden=true;$('askBox').textContent=''}
+        const out=r&&r.payload!==undefined?r.payload:r&&r.result;let txt=typeof out==='string'?out:JSON.stringify(out);
+        return txt&&txt.length>30000?txt.slice(0,30000)+' …(cut)':(txt||'(empty)')}}},
+  render(){const L=$('cnList');if(!L)return;L.textContent='';
+    this.list.forEach(c=>{const r=el('label','skrow');const cb=document.createElement('input');cb.type='checkbox';cb.checked=this.live.has(c.s);
+      const st=this.state[c.s]||'';cb.disabled=st==='wait';
+      cb.addEventListener('change',()=>{cb.checked?this.on(c,true):this.off(c)});
+      const t=el('span');t.append(el('b',null,c.ico+' '+c.s),el('small',null,c.what+((c.write||[]).length?' · changes ask first':'')));
+      const lab=st==='on'?'on':st==='wait'?'checking…':st.startsWith('bad:')?st.slice(4):'off';
+      r.append(cb,t,el('span','cnst '+(st==='on'?'on':st==='wait'?'wait':st.startsWith('bad:')?'bad':''),lab));L.append(r)});
+    const n=this.live.size;$('cnChip').hidden=!n;$('cnChip').textContent=n+' connector'+(n===1?'':'s');
+    $('memDrive').hidden=!this.live.has('Google Drive')},
+  async restore(){this.render();const want=this.saved();if(!want.length||!ON_CLAUDE)return;
+    for(const s of want){const c=this.find(s);if(c)await this.on(c,false)}}
+};
+conn.restore();
+/* the Allow card: anything that would change his data waits here for a tap */
+function askAllow(c,t,input,signal){return new Promise(res=>{
+  const B=$('askBox');B.textContent='';B.hidden=false;pickPanel('pOut');hud('pOut','live','needs your OK');const was=$('stxt').textContent;$('stxt').textContent='Waiting for your OK…';
+  const card=el('div','askcard');card.setAttribute('role','alertdialog');card.append(el('b',null,c.ico+' Junior wants to '+(conn.WRITE[t]||t.replace(/[_-]/g,' '))));
+  const keys=['title','summary','subject','to','cc','bcc','startTime','endTime','allDay','location','attendees','calendarId','contentMimeType','description','body','textContent'];
+  const lines=[];keys.forEach(k=>{let v=input[k];if(v==null||v==='')return;if(Array.isArray(v))v=v.map(x=>typeof x==='object'?(x.email||JSON.stringify(x)):x).join(', ');else if(typeof v==='object')v=JSON.stringify(v);v=String(v);lines.push(k+': '+(v.length>600?v.slice(0,600)+'…':v))});
+  card.append(el('pre',null,lines.join('\n')||JSON.stringify(input).slice(0,800)));
+  const row=el('div','row'),ok=el('button','btn ok','Allow'),no=el('button','btn','Not now');ok.type=no.type='button';row.append(ok,no);card.append(row);B.append(card);
+  let done=false;const end=v=>{if(done)return;done=true;B.hidden=true;B.textContent='';if(S==='thinking')$('stxt').textContent=was;hud('pOut','live',v?'allowed':'not allowed');res(v)};
+  ok.onclick=()=>end(true);no.onclick=()=>end(false);
+  if(signal)signal.addEventListener('abort',()=>end(false),{once:true});
+  setTimeout(()=>{try{ok.focus({preventScroll:true})}catch(e){}},50)})}
+/* Save to Drive on a document or page on the board (his tap is the OK) */
+function driveBtn(title,body,mime){if(!conn||!conn.isOn('Google Drive'))return null;
+  const b=el('button','copy','To Drive');b.type='button';b.title='Save this to your Google Drive';
+  b.addEventListener('click',async()=>{b.disabled=true;b.textContent='Saving…';
+    try{const mcp=conn.mcp||await use('mcp');const r=await mcp.callTool('Google Drive','create_file',{title:String(title).slice(0,120)+(mime==='text/html'?'.html':''),textContent:body,contentMimeType:mime,disableConversionToGoogleType:mime==='text/html'});
+      const p=r&&r.payload||{};const link=[p.webViewLink,p.alternateLink,p.viewUrl,p.url].find(x=>typeof x==='string'&&/^https:\/\//.test(x));
+      if(link){const a=el('a','copy','In Drive ↗');a.href=link;a.target='_blank';a.rel='noopener';b.replaceWith(a)}else b.textContent='Saved to Drive'}
+    catch(e){b.textContent='Not saved';b.title=(e&&(e.message||e.code))||'Drive refused';setTimeout(()=>{b.textContent='To Drive';b.disabled=false},2500)}});return b}
+/* ---------- v28: bring in his Claude memory. A page can't read claude.ai memory, so Claude writes it out in a chat, he pastes it back ---------- */
+const MEM_ASK='Please write out everything you remember about me: from your memory and from what you know of our past chats. My work, my projects, my preferences, people and places I have mentioned, how I like answers, and anything I asked you to remember. One short fact per line, each line starting with "- ", plain text, no headings. I will paste it into Junior, my Claude avatar, so it knows me too.';
+function memNote(t){$('memNote').textContent=t}
+function factsFromText(text){text=String(text||'');
+  try{const j=JSON.parse(text);const out=[];const walk=v=>{if(out.length>2000)return;if(typeof v==='string'){if(v.length>8&&v.length<400)out.push(v)}else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object'){if(typeof v.content==='string'&&/memor/i.test(JSON.stringify(Object.keys(v))+String(v.type||'')))out.push(v.content);else Object.keys(v).forEach(k=>{if(/memor|fact|summary|content|text/i.test(k))walk(v[k])})}};walk(j);if(out.length)return out}catch(e){}
+  return text.split(/\n+/).map(l=>l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/,'').trim()).filter(l=>l.length>3&&!/^#+\s|^```/.test(l))}
+async function bringMemory(text){text=String(text||'').trim();if(!text){memNote('Paste what Claude remembers first, or pick a file.');return}
+  memNote('Reading it…');let facts=factsFromText(text);
+  // long free-form notes: ask Claude (his account) to boil them down into short facts
+  const messy=facts.length>0&&facts.filter(f=>f.length>220).length>facts.length/3;
+  if((messy||facts.length>MEM_MAX)&&sampleFn){try{memNote('Asking Claude to sort it into short facts…');
+    const r=await sampleFn.json('Below is what Claude remembers about a person (Santhosh). Rewrite it as a JSON array of short standalone facts about him, each under 200 characters, at most 200 facts, most useful first. Keep names, numbers and preferences exactly. Drop anything that is not about him or his work.\n\n'+text.slice(0,60000),{modelTier:'default',cache:false});
+    if(Array.isArray(r)&&r.length)facts=r.map(String)}catch(e){}}
+  const have=new Set(memory.facts.map(x=>x.f.toLowerCase()));let n=0;
+  facts.forEach(f=>{f=f.slice(0,240).trim();if(!f||have.has(f.toLowerCase()))return;have.add(f.toLowerCase());memory.facts.push({f,d:today(),s:'claude'});n++});
+  if(memory.facts.length>MEM_MAX)memory.facts=memory.facts.slice(-MEM_MAX);
+  if(n){memory.save();$('memIn').value='';memNote('Brought in '+n+' thing'+(n===1?'':'s')+' Junior now knows about you'+(memory.ref?', saved to your account.':'.'))}else memNote('Nothing new: she already knows all of that.')}
+$('memAsk').addEventListener('click',()=>window.open('https://claude.ai/new?q='+encodeURIComponent(MEM_ASK),'_blank','noopener'));
+$('memGo').addEventListener('click',()=>bringMemory($('memIn').value));
+$('memPick').addEventListener('click',()=>$('memFile').click());
+$('memFile').addEventListener('change',async()=>{const f=$('memFile').files[0];$('memFile').value='';if(f){if(f.size>20e6){memNote('That file is too big. Paste just the memory part.');return}bringMemory(await f.text().catch(()=>''))}});
+$('memDrive').addEventListener('click',async()=>{const b=$('memDrive');if(!memory.facts.length){b.textContent='Nothing to back up';setTimeout(()=>b.textContent='Back up to Drive',1800);return}
+  b.disabled=true;b.textContent='Saving…';
+  try{const mcp=conn.mcp||await use('mcp');await mcp.callTool('Google Drive','create_file',{title:'Junior memory '+today(),textContent:'What Junior remembers ('+today()+')\n\n'+memory.facts.map(x=>'- '+x.f+(x.s==='claude'?' [from Claude]':'')+(x.d?' ('+x.d+')':'')).join('\n'),contentMimeType:'text/plain'});b.textContent='Saved to Drive'}
+  catch(e){b.textContent='Not saved'}setTimeout(()=>{b.textContent='Back up to Drive';b.disabled=false},2500)});
+
+/* ---------- internet: web search through the viewer's own connector ---------- */
+const WEB='Parallel Search';
+async function webOn(){
+  const mcp=await use('mcp');if(!mcp){camNote('Internet needs the '+WEB+' connector. Add it in claude.ai Settings, Connectors, then try again.');return}
+  try{const pm=await use('permissions');if(pm)await pm.request(['mcp:'+WEB])}catch(e){}
+  const tools=[];
+  for(const [name,desc] of [['web_search','Search the internet. Returns results with titles, links and snippets. Use for anything current or uncertain.'],['web_fetch','Read the text of a web page at an https link, to get details from a search result.']]){
+    try{const d=await mcp.describeTool(WEB,name);
+      tools.push({name,description:(d.description||desc).slice(0,1000),inputSchema:d.inputSchema&&d.inputSchema.type==='object'?d.inputSchema:{type:'object'},
+        async execute(input,ctx){hud('pPlan','live',name==='web_search'?'searching web…':'reading page…');
+          const q=input&&(input.query||input.objective||input.url||input.urls||input.search_queries);if(q){const c=document.createElement('span');c.className='chip';c.textContent='↳ '+(name==='web_search'?'web: ':'page: ')+String(Array.isArray(q)?q[0]:q).slice(0,80);$('hRef').append(c)}
+          const r=await mcp.callTool(WEB,name,input,{signal:ctx.signal});const out=r.payload!==undefined?r.payload:r.result;let t=typeof out==='string'?out:JSON.stringify(out);
+          return t.length>30000?t.slice(0,30000)+' …(cut)':t}})}
+    catch(e){if(e&&(e.code==='server_not_connected'||e.code==='needs_reauth')){camNote('Internet needs the '+WEB+' connector. Add it in claude.ai Settings, Connectors (it is free), then turn Internet on again.');return}}
+  }
+  if(!tools.length){camNote('Internet could not start here: the connector did not answer. Check it is added and allowed for this page.');return}
+  webTools=tools;$('webBtn').setAttribute('aria-pressed',true);$('webBtn').textContent='Internet on';$('webChip').hidden=false}
+function webOff(){webTools=[];$('webBtn').setAttribute('aria-pressed',false);$('webBtn').textContent='Internet off';$('webChip').hidden=true}
+$('webBtn').addEventListener('click',()=>webTools.length?webOff():webOn());
+$('view').addEventListener('click',()=>{faceView=!faceView;viewJump=true;$('view').setAttribute('aria-pressed',faceView);$('view').textContent=faceView?'Full body':'Face view'});
+function showCalm(){app.classList.toggle('calm',calm);const b=$('calm');b.setAttribute('aria-pressed',calm);b.textContent=calm?'Calm scenery on':'Calm scenery off'}showCalm();
+$('calm').addEventListener('click',()=>{calm=!calm;store.set('junior.calm',calm?'1':'0');showCalm()});
+$('spin').addEventListener('click',()=>{ctl.autoRotate=!ctl.autoRotate;ctl.autoRotateSpeed=1.6;$('spin').setAttribute('aria-pressed',ctl.autoRotate)});
+$('look').addEventListener('change',()=>applyLook($('look').value));
+$('wake').setAttribute('aria-pressed',wakeOn);$('wake').textContent='Wake word "Junior" '+(wakeOn?'on':'off');
+$('wake').addEventListener('click',()=>{wakeOn=!wakeOn;try{localStorage.setItem('junior.wake',wakeOn?'1':'0')}catch(e){}$('wake').setAttribute('aria-pressed',wakeOn);$('wake').textContent='Wake word "Junior" '+(wakeOn?'on':'off');clearTimeout(followT)});
+if(ON_CLAUDE)$('localSec').hidden=true;
+(()=>{const c=LB.get();$('lbUrl').value=c.url||'';$('lbModel').value=c.model||''})();
+$('lbSave').addEventListener('click',()=>{const url=$('lbUrl').value.trim(),model=$('lbModel').value.trim();
+  if(url&&!/^https?:\/\//i.test(url)){$('lbNote').textContent='The URL must start with http:// or https://';return}
+  LB.set({url,model});const on=setLocalBrain();$('lbNote').textContent=on?'Saved. Junior now thinks with '+(model||'the default model')+' at '+url:'Cleared. Junior has no brain outside claude.ai now.';if(S==='idle')setS('idle',on?'Local brain connected. Tap the mic or type':null)});
+$('lbTest').addEventListener('click',async()=>{const url=$('lbUrl').value.trim().replace(/\/+$/,'');if(!url){$('lbNote').textContent='Enter the server URL first.';return}
+  $('lbNote').textContent='Testing…';try{const r=await fetch(url+'/models');const j=await r.json();const ids=((j&&j.data)||[]).map(m=>m.id).slice(0,8);
+    $('lbNote').textContent=r.ok?'Connected. Models: '+(ids.join(', ')||'none listed'):'Server answered '+r.status}catch(e){$('lbNote').textContent='Could not reach it. Is the server running, and is CORS allowed for this page? (see README)'}});
+$('briefBtn').addEventListener('click',()=>{if(S==='thinking')return;stopSpeaking();think(briefPrompt(),[],'☀ Morning brief')});
+$('hands').addEventListener('click',()=>{handsFree=!handsFree;refreshMode();$('hands').setAttribute('aria-pressed',handsFree);$('hands').textContent=handsFree?'Hands-free on':'Hands-free off'});
+$('memory').addEventListener('click',()=>{const b=$('memory');if(!memory.facts.length)return;
+  if(b.dataset.sure){memory.facts=[];memory.save();b.textContent='Forgotten';delete b.dataset.sure;setTimeout(()=>b.textContent='Forget all',1500)}
+  else{b.dataset.sure=1;b.textContent='Tap again to forget all';setTimeout(()=>{delete b.dataset.sure;b.textContent='Forget all'},4000)}});
+/* one gear holds every setting */
+function openSettings(open){$('drawer').hidden=!open;$('gear').setAttribute('aria-expanded',open);if(open){refreshDiag();$('closeSet').focus()}else $('gear').focus()}
+$('gear').addEventListener('click',()=>openSettings($('drawer').hidden));
+$('closeSet').addEventListener('click',()=>openSettings(false));
+addEventListener('keydown',e=>{if(e.key==='Escape'){if(maxEl){closeMax();return}if(!$('pUse').hidden){usePop(false);$('useBtn').focus();return}if(!$('drawer').hidden)openSettings(false)}});
+['pIn','pPlan','pOut','pLearn'].forEach(id=>{const p=$(id),h=p.querySelector('h3');h.append(maxBtn(p))});
+function usePop(open){$('pUse').hidden=!open;$('useBtn').setAttribute('aria-expanded',open);if(!open)$('uForm').hidden=true}
+$('useBtn').addEventListener('click',()=>usePop($('pUse').hidden));
+addEventListener('pointerdown',e=>{if(!$('pUse').hidden&&!e.target.closest('#pUse,#useBtn'))usePop(false)});
+document.querySelectorAll('.hud.left .panel h3').forEach(h=>h.addEventListener('click',e=>{if(e.target.closest('.maxb'))return;if(app.classList.contains('focus'))h.parentElement.classList.toggle('peek')}));
+/* v22: carry the conversation into a normal Claude chat, so it sits in his claude.ai history. A page can't write
+   into his chat list, so this opens a new chat with the conversation filled in; he presses send. */
+function chatRecap(){const lines=history.map(m=>{if(m.role==='user')return 'Me: '+m.content;const d=digest(m.content,true);return 'Junior: '+d.speech.replace(/\s+/g,' ').trim()+(d.shows.length?'\n'+d.shows.join('\n'):'')});
+  let body=lines.join('\n\n');if(body.length>5500)body='…'+body.slice(-5500);
+  return 'This is my conversation with Junior (my Claude avatar) from '+new Date().toLocaleString()+'. Please keep it in this chat so I can track it, give me a short summary with any to-dos, and carry on from here.\n\n'+body}
+function toChat(){if(!history.length){$('stxt').textContent='Nothing to send yet. Talk to her first.';return}
+  window.open('https://claude.ai/new?q='+encodeURIComponent(chatRecap()),'_blank','noopener')}
+$('toChat').addEventListener('click',toChat);$('toChat2').addEventListener('click',toChat);
+$('dial').addEventListener('click',()=>{const f=$('uForm');f.hidden=!f.hidden;if(!f.hidden){const d=USE.load();$('uS').value=d.s?d.s.p:'';$('uW').value=d.w?d.w.p:'';$('uS').focus()}});
+$('uForm').addEventListener('submit',e=>{e.preventDefault();const v=x=>{const n=parseFloat($(x).value);return isNaN(n)?null:Math.max(0,Math.min(100,n))};USE.set(v('uS'),v('uW'));$('uForm').hidden=true});
+USE.draw();
+document.querySelectorAll('.panel.foldable').forEach(p=>{const h=p.querySelector('h3');
+  h.insertAdjacentHTML('afterbegin','<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>');
+  h.setAttribute('role','button');h.tabIndex=0;const sync=()=>h.setAttribute('aria-expanded',!p.classList.contains('fold'));sync();
+  const tog=()=>{p.classList.toggle('fold');sync()};h.addEventListener('click',e=>{if(e.target.closest('.maxb'))return;tog()});
+  h.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();tog()}})});
+$('maxLayer').addEventListener('click',e=>{if(e.target===$('maxLayer'))closeMax()});
+document.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',()=>pickPanel(b.dataset.p)));
+$('panels').addEventListener('click',()=>{const on=$('panels').getAttribute('aria-pressed')!=='true';$('panels').setAttribute('aria-pressed',on);$('panels').textContent=on?'AI panels on':'AI panels off';
+  document.querySelectorAll('.hud,.tabs').forEach(x=>x.hidden=!on)});
+/* voice check: what this view allows, so a broken mic says why */
+let lastMicErr='';
+async function refreshDiag(){
+  const D=$('diag');D.textContent='';
+  const pm=await use('permissions');let st={};try{st=pm?await pm.state():{}}catch(e){}
+  const row=(name,val,cls)=>{const r=document.createElement('div');const a=document.createElement('span');a.textContent=name;const b=document.createElement('b');b.textContent=val;b.className=cls;r.append(a,b);D.append(r)};
+  const pstate=n=>st[n]==='granted'?['allowed','ok']:st[n]==='denied'?['blocked','bad']:st[n]==='prompt'?['will ask','warn']:null;
+  const ear=dict?(dict.kind==='web'?['browser speech','ok']:(pstate('dictation')||['ready','ok'])):['not offered here','bad'];
+  row('Ears (dictation)',ear[0],ear[1]);
+  const vm=voiceMode();
+  row('Voice (read aloud)',...(vm==='claude'?(pstate('tts')||['Claude voice','ok']):vm==='browser'?['device voice','ok']:['off (text only)','warn']));
+  row('Conversation',...(!dict?['typing only','warn']:convoMode()?['hands-free, mic stays open','ok']:['tap per turn','warn']));
+  row('Brain',...(brain?(pstate('sample')==null||pstate('sample')[1]==='ok'?['Claude, your account','ok']:pstate('sample')):['not connected','bad']));
+  row('Eyes (pictures)',...($('photo').hidden?['not offered here','warn']:['Claude can see them','ok']));
+  row('Memory',...(memory.ref?['saved to your account','ok']:ON_CLAUDE?['not available','warn']:['this browser','ok']));
+  row('Connectors',...(conn.live.size?[[...conn.live].join(', '),'ok']:['all off','warn']));
+  if(lastMicErr)row('Last mic problem',lastMicErr,'bad');
+}
+$('allowVoice').addEventListener('click',async()=>{const pm=await use('permissions');if(!pm){$('hint').textContent='Open the page menu, then Permissions, and allow dictation and read aloud';return}
+  try{await pm.request(['dictation','tts','sample','db','user'])}catch(e){}refreshDiag()});
+$('testVoice').addEventListener('click',()=>{const t=speaker();t.push("Vanakkam Santhosh! Junior here. If you can hear me, we're all sorted, no tension.");t.end()});
+$('perms').addEventListener('click',async()=>{const pm=await use('permissions');if(!pm){$('hint').textContent='Open the page menu, then Permissions, and allow dictation';return}
+  try{await pm.manage();$('perms').hidden=true;setS('idle','Tap the mic and try again')}catch(e){$('hint').textContent='Open the page menu, then Permissions, and allow dictation'}});
+$('clear').addEventListener('click',()=>{history.length=0;talk.save();$('log').innerHTML='<div class="empty" id="empty">New chat started. The old one is cleared.</div>'});
+$('copy').addEventListener('click',()=>{const txt=history.map(m=>{if(m.role==='user')return 'You: '+m.content;const d=digest(m.content,true);return 'Junior: '+d.speech.replace(/\s+/g,' ').trim()+(d.shows.length?'\n\n'+d.shows.join('\n\n'):'')}).join('\n\n');
+  try{navigator.clipboard.writeText(txt).then(()=>{$('copy').textContent='Copied';setTimeout(()=>$('copy').textContent='Copy',1500)},()=>{$('copy').textContent='Copy failed'})}catch(e){}});
+/* test hook for headless screenshots: hold a gesture, jump the camera */
+const T=window.__junior={hold:false,orbit(a){const d=headY*2.6;cam.position.set(Math.sin(a)*d,headY*.7,Math.cos(a)*d);ctl.target.set(0,headY*.52,0);ctl.update()},idle(v){idleVar=v;idleUntil=1e9},setMood,setGesture,P,get vrm(){return vrm},B,
+  view(v){const d={front:[0,headY*.75,1.6],side:[1.6,headY*.75,.2],face:[0,headY,0.9],full:[0,headY*.7,headY*2.6]}[v];if(!d)return;
+    ctl.target.set(0,v==='face'?headY-.06:headY*.75,0);cam.position.set(...d);faceView=v==='face';viewJump=false;ctl.update()}};
+}
+</script>
+
+</body></html>
