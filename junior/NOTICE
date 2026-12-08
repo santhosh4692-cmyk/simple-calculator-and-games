@@ -1,0 +1,17 @@
+Junior 3D Assistant
+Copyright (c) 2026 Santhosh Kumar M
+
+Third-party credits
+
+1. OpenJarvis (https://github.com/open-jarvis/OpenJarvis)
+   Licensed under the Apache License, Version 2.0.
+   Design ideas adapted, rewritten in JavaScript for Junior (no source files copied):
+   - local-first OpenAI-compatible chat endpoint (server/routes.py)
+   - memory fact cleaning and injection screening (memory/extractor.py, memory/service.py)
+   - morning digest sections grounded only in provided data (agents/morning_digest.py)
+
+2. VRM sample model "VRM1_Constraint_Twist_Sample" (junior.vrm)
+   (c) 2022 pixiv Inc. VRM Public License 1.0 (https://vrm.dev/licenses/1.0/)
+   Redistribution and modification allowed.
+
+3. three.js (MIT) and @pixiv/three-vrm (MIT), loaded from a CDN at runtime.
